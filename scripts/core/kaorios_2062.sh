@@ -10,17 +10,26 @@
 # are byte-for-byte identical to the pinned v2.0.6.2 release binaries below.
 
 KAORIOS_2062_RELEASE_BASE="${KAORIOS_2062_RELEASE_BASE:-https://github.com/hzzmonetvn/Kaorios-Toolbox/releases/download/v2.0.6.2}"
+KAORIOS_2062_FALLBACK_BASE="${KAORIOS_2062_FALLBACK_BASE:-https://github.com/strong568/XiaomiOS_FrameworkPatcher/releases/download/materials}"
 
-KAORIOS_2062_DEX_URL="${KAORIOS_2062_DEX_URL:-${KAORIOS_2062_RELEASE_BASE}/classes.dex}"
+KAORIOS_2062_DEX_NAME="classes.dex"
+KAORIOS_2062_DEX_URL="${KAORIOS_2062_DEX_URL:-${KAORIOS_2062_RELEASE_BASE}/${KAORIOS_2062_DEX_NAME}}"
+KAORIOS_2062_DEX_FALLBACK_URL="${KAORIOS_2062_DEX_FALLBACK_URL:-${KAORIOS_2062_FALLBACK_BASE}/${KAORIOS_2062_DEX_NAME}}"
 KAORIOS_2062_DEX_SHA256="7fa7835bbc3c4bc4decc54f179ee21a471c6ef4aa4ce5c1de50686cc4448fffa"
 
-KAORIOS_2062_APK_URL="${KAORIOS_2062_APK_URL:-${KAORIOS_2062_RELEASE_BASE}/kaoriostoolbox-release.1.apk}"
+KAORIOS_2062_APK_NAME="kaoriostoolbox-release.1.apk"
+KAORIOS_2062_APK_URL="${KAORIOS_2062_APK_URL:-${KAORIOS_2062_RELEASE_BASE}/${KAORIOS_2062_APK_NAME}}"
+KAORIOS_2062_APK_FALLBACK_URL="${KAORIOS_2062_APK_FALLBACK_URL:-${KAORIOS_2062_FALLBACK_BASE}/${KAORIOS_2062_APK_NAME}}"
 KAORIOS_2062_APK_SHA256="cb4515ccf36d534da2f28f2e37243c2e26a501c02f36d57a7d2d2a0ad914dd66"
 
-KAORIOS_2062_LIB64_URL="${KAORIOS_2062_LIB64_URL:-${KAORIOS_2062_RELEASE_BASE}/libkaoripif-arm64-v8a.so}"
+KAORIOS_2062_LIB64_NAME="libkaoripif-arm64-v8a.so"
+KAORIOS_2062_LIB64_URL="${KAORIOS_2062_LIB64_URL:-${KAORIOS_2062_RELEASE_BASE}/${KAORIOS_2062_LIB64_NAME}}"
+KAORIOS_2062_LIB64_FALLBACK_URL="${KAORIOS_2062_LIB64_FALLBACK_URL:-${KAORIOS_2062_FALLBACK_BASE}/${KAORIOS_2062_LIB64_NAME}}"
 KAORIOS_2062_LIB64_SHA256="01545baca35c0b2f95a78d7a27d4a1f632b97a66114e6ba1cc87474c687c0d84"
 
-KAORIOS_2062_LIB32_URL="${KAORIOS_2062_LIB32_URL:-${KAORIOS_2062_RELEASE_BASE}/libkaoripif-armeabi-v7a.so}"
+KAORIOS_2062_LIB32_NAME="libkaoripif-armeabi-v7a.so"
+KAORIOS_2062_LIB32_URL="${KAORIOS_2062_LIB32_URL:-${KAORIOS_2062_RELEASE_BASE}/${KAORIOS_2062_LIB32_NAME}}"
+KAORIOS_2062_LIB32_FALLBACK_URL="${KAORIOS_2062_LIB32_FALLBACK_URL:-${KAORIOS_2062_FALLBACK_BASE}/${KAORIOS_2062_LIB32_NAME}}"
 KAORIOS_2062_LIB32_SHA256="153ebe54d3b0ec3e4835521c5c172ec0c4f7ea10c6cb36eecdda6065ea9b7edc"
 
 _k2062_sha256() {
@@ -34,12 +43,39 @@ _k2062_sha256() {
     fi
 }
 
-_k2062_fetch_verified() {
+_k2062_download_one() {
     local label="$1"
     local url="$2"
     local expected_sha="$3"
     local dest="$4"
-    local override_path="${5:-}"
+    local tmp="${dest}.part"
+
+    rm -f "$tmp"
+    if ! curl -fsSL -L -o "$tmp" "$url"; then
+        rm -f "$tmp"
+        warn "Failed to download ${label} from $url"
+        return 1
+    fi
+    if [ -n "$expected_sha" ]; then
+        local got_sha
+        got_sha=$(_k2062_sha256 "$tmp")
+        if [ "$got_sha" != "$expected_sha" ]; then
+            rm -f "$tmp"
+            warn "SHA-256 mismatch for ${label} from $url (expected ${expected_sha}, got ${got_sha})"
+            return 1
+        fi
+    fi
+    mv -f "$tmp" "$dest"
+    return 0
+}
+
+_k2062_fetch_verified() {
+    local label="$1"
+    local url="$2"
+    local fallback_url="$3"
+    local expected_sha="$4"
+    local dest="$5"
+    local override_path="${6:-}"
 
     mkdir -p "$(dirname "$dest")"
 
@@ -59,25 +95,21 @@ _k2062_fetch_verified() {
     fi
 
     log "Downloading KaoriosToolbox 2.0.6.2 ${label}..."
-    local tmp="${dest}.part"
-    rm -f "$tmp"
-    curl -fsSL -L -o "$tmp" "$url" || {
-        rm -f "$tmp"
-        err "Failed to download ${label} from $url"
-        return 1
-    }
-    if [ -n "$expected_sha" ]; then
-        local got_sha
-        got_sha=$(_k2062_sha256 "$tmp")
-        if [ "$got_sha" != "$expected_sha" ]; then
-            rm -f "$tmp"
-            err "SHA-256 mismatch for ${label}! Expected ${expected_sha}, got ${got_sha}"
-            return 1
+    if _k2062_download_one "$label" "$url" "$expected_sha" "$dest"; then
+        log "✓ Verified ${label} (${expected_sha:0:12}...)"
+        return 0
+    fi
+
+    if [ -n "$fallback_url" ] && [ "$fallback_url" != "$url" ]; then
+        log "Trying fallback mirror for ${label} (release materials)..."
+        if _k2062_download_one "$label" "$fallback_url" "$expected_sha" "$dest"; then
+            log "✓ Verified ${label} from fallback mirror (${expected_sha:0:12}...)"
+            return 0
         fi
     fi
-    mv -f "$tmp" "$dest"
-    log "✓ Verified ${label} (${expected_sha:0:12}...)"
-    return 0
+
+    err "Failed to obtain verified ${label} from primary or fallback mirror"
+    return 1
 }
 
 # Downloads/verifies KaoriosToolbox 2.0.6.2 assets, stages them under WORK_DIR/kaorios_2062_payload,
@@ -105,18 +137,18 @@ prepare_kaorios_2062_assets() {
     [ -z "$lib64_override" ] && [ -f "$local_dir/libkaoripif-arm64-v8a.so" ] && lib64_override="$local_dir/libkaoripif-arm64-v8a.so"
     [ -z "$lib32_override" ] && [ -f "$local_dir/libkaoripif-armeabi-v7a.so" ] && lib32_override="$local_dir/libkaoripif-armeabi-v7a.so"
 
-    _k2062_fetch_verified "classes.dex" "$KAORIOS_2062_DEX_URL" "$KAORIOS_2062_DEX_SHA256" \
+    _k2062_fetch_verified "classes.dex" "$KAORIOS_2062_DEX_URL" "$KAORIOS_2062_DEX_FALLBACK_URL" "$KAORIOS_2062_DEX_SHA256" \
         "$cache_dir/classes.dex" "$dex_override" || return 1
-    _k2062_fetch_verified "libkaoripif-arm64-v8a.so" "$KAORIOS_2062_LIB64_URL" "$KAORIOS_2062_LIB64_SHA256" \
+    _k2062_fetch_verified "libkaoripif-arm64-v8a.so" "$KAORIOS_2062_LIB64_URL" "$KAORIOS_2062_LIB64_FALLBACK_URL" "$KAORIOS_2062_LIB64_SHA256" \
         "$cache_dir/libkaoripif-arm64-v8a.so" "$lib64_override" || return 1
-    _k2062_fetch_verified "libkaoripif-armeabi-v7a.so" "$KAORIOS_2062_LIB32_URL" "$KAORIOS_2062_LIB32_SHA256" \
+    _k2062_fetch_verified "libkaoripif-armeabi-v7a.so" "$KAORIOS_2062_LIB32_URL" "$KAORIOS_2062_LIB32_FALLBACK_URL" "$KAORIOS_2062_LIB32_SHA256" \
         "$cache_dir/libkaoripif-armeabi-v7a.so" "$lib32_override" || return 1
 
     cp -f "$cache_dir/libkaoripif-arm64-v8a.so" "$payload_dir/system/lib64/libkaoripif.so"
     cp -f "$cache_dir/libkaoripif-armeabi-v7a.so" "$payload_dir/system/lib/libkaoripif.so"
 
     if [ "${KAORIOS_APK_VARIANT:-standard}" != "none" ]; then
-        _k2062_fetch_verified "KaoriosToolbox.apk" "$KAORIOS_2062_APK_URL" "$KAORIOS_2062_APK_SHA256" \
+        _k2062_fetch_verified "KaoriosToolbox.apk" "$KAORIOS_2062_APK_URL" "$KAORIOS_2062_APK_FALLBACK_URL" "$KAORIOS_2062_APK_SHA256" \
             "$cache_dir/KaoriosToolbox.apk" "$apk_override" || return 1
         cp -f "$cache_dir/KaoriosToolbox.apk" "$payload_dir/KaoriosToolbox.apk"
     else
