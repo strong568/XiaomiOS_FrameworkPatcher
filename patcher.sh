@@ -55,7 +55,9 @@ Feature Flags:
   --cn-notification-mode <mode>     fcm_surgical (default: biplobsd v1.5 + WebUI + Smali fallback) or standard
   --fix-theme-reset                 Fix Xiaomi MIUI/HyperOS Theme & Font Auto-Reset (miui-framework + miui-services)
   --extended-power-menu             Extended Power Menu reboot(I)V (framework + services + optional stock MiuiSystemUI.apk)
-  --systemui-plugin-mode <mode>     MiuiSystemUIPlugin.apk mod: none (default) or header_bar (Clock+Weather+↻/⏻/⚙)
+  --hyperos4-systemui-mods          HyperOS 4 MiuiSystemUI.apk mods (HeaderWeather, DualSignal, NotifAppIcon, mi17 privacy/focus, DataUsage, IME bottom)
+  --systemui-plugin-mode <mode>     MiuiSystemUIPlugin.apk mod: none (default), auto (NothingPlugin on HyperOS 3+/A15+, else header_bar), nothing_freestyle (HyperOS 3/3.1/4, A15+), or header_bar (A13+ Clock+Weather+↻/⏻/⚙)
+  --nothing-plugin-zip <path|url>   Optional override path/URL for NothingPlugin_FreeStyle_1.0.zip (default: pinned Drive URL + SHA-256)
   --allow-all-rotations             Enable 360°/180° screen rotation via Settings.System allow_all_rotations (framework + services)
   --auto-brightness-min             Configure minimum auto-brightness floor via auto_brightnes_min_value (services + auto SettingsHelper)
   --add-fps-90-1                    Add 90 and 1 Hz refresh rates into fpsList (120, 90, 1, 60) — requires --device-features <xml>
@@ -127,7 +129,7 @@ main() {
     local fw_jar="" sv_jar="" miui_sv_jar="" miui_fw_jar="" sysui_apk="" plugin_apk="" device_features_xml=""
 
     local f_sig=0 f_kaorios_109=0 f_kaorios_2064=0 f_cn_notif=0 f_no_cn_notif=0
-    local f_theme_reset=0 f_epm=0 f_rotations=0 f_abm=0 f_fps_90_1=0 f_disable_ota=1 f_disable_ota_explicit=0 f_settings_helper=0 f_secure=0 f_gboard=0 f_fakegapps=0
+    local f_theme_reset=0 f_epm=0 f_h4_sysui=0 f_rotations=0 f_abm=0 f_fps_90_1=0 f_disable_ota=1 f_disable_ota_explicit=0 f_settings_helper=0 f_secure=0 f_gboard=0 f_fakegapps=0
     local cn_notif_mode="fcm_surgical"
     local plugin_mode="none"
     local build_module=1
@@ -172,14 +174,18 @@ main() {
             --cn-notification-mode) shift; cn_notif_mode="${1:-fcm_surgical}" ;;
             --fix-theme-reset|--theme-reset-fix|--disable-theme-reset) f_theme_reset=1 ;;
             --extended-power-menu) f_epm=1 ;;
+            --hyperos4-systemui-mods|--h4-systemui-mods) f_h4_sysui=1 ;;
             --systemui-plugin-mode)
                 shift
                 case "${1:-none}" in
                     none|off|"") plugin_mode="none" ;;
+                    auto) plugin_mode="auto" ;;
+                    nothing_freestyle|nothing|freestyle) plugin_mode="nothing_freestyle" ;;
                     header_bar|buttons_3|3buttons) plugin_mode="header_bar" ;;
-                    *) err "Unsupported --systemui-plugin-mode: ${1:-} (use none or header_bar)"; exit 1 ;;
+                    *) err "Unsupported --systemui-plugin-mode: ${1:-} (use none, auto, nothing_freestyle, or header_bar)"; exit 1 ;;
                 esac
                 ;;
+            --nothing-plugin-zip) shift; export NOTHING_PLUGIN_ZIP="${1:-}" ;;
             --allow-all-rotations) f_rotations=1 ;;
             --auto-brightness-min|--automatic-brightness-min) f_abm=1; f_settings_helper=1 ;;
             --add-fps-90-1|--fps-90-1) f_fps_90_1=1 ;;
@@ -218,8 +224,8 @@ main() {
         f_cn_notif=0
     fi
 
-    if [ $f_sig -eq 0 ] && [ $f_kaorios_109 -eq 0 ] && [ $f_kaorios_2064 -eq 0 ] && [ $f_cn_notif -eq 0 ] && [ $f_theme_reset -eq 0 ] && [ $f_epm -eq 0 ] && [ "$plugin_mode" = "none" ] && [ $f_rotations -eq 0 ] && [ $f_abm -eq 0 ] && [ $f_fps_90_1 -eq 0 ] && [ $f_disable_ota_explicit -eq 0 ] && [ -z "$device_features_xml" ] && [ $f_settings_helper -eq 0 ] && [ $f_secure -eq 0 ] && [ $f_gboard -eq 0 ] && [ $f_fakegapps -eq 0 ]; then
-        err "No features selected. Pass at least one feature flag (e.g. --disable-signature-verification, --kaorios 2.0.6.4, --kaorios 1.0.9, --fix-theme-reset, --systemui-plugin-mode header_bar, --device-features <xml>, --rom-region cn)."
+    if [ $f_sig -eq 0 ] && [ $f_kaorios_109 -eq 0 ] && [ $f_kaorios_2064 -eq 0 ] && [ $f_cn_notif -eq 0 ] && [ $f_theme_reset -eq 0 ] && [ $f_epm -eq 0 ] && [ $f_h4_sysui -eq 0 ] && [ "$plugin_mode" = "none" ] && [ $f_rotations -eq 0 ] && [ $f_abm -eq 0 ] && [ $f_fps_90_1 -eq 0 ] && [ $f_disable_ota_explicit -eq 0 ] && [ -z "$device_features_xml" ] && [ $f_settings_helper -eq 0 ] && [ $f_secure -eq 0 ] && [ $f_gboard -eq 0 ] && [ $f_fakegapps -eq 0 ]; then
+        err "No features selected. Pass at least one feature flag (e.g. --disable-signature-verification, --kaorios 2.0.6.4, --kaorios 1.0.9, --fix-theme-reset, --hyperos4-systemui-mods, --systemui-plugin-mode header_bar, --device-features <xml>, --rom-region cn)."
         exit 1
     fi
 
@@ -267,8 +273,37 @@ main() {
         exit 1
     fi
 
-    if [ "$plugin_mode" != "none" ] && [ ! -f "$WORK_DIR/MiuiSystemUIPlugin.apk" ]; then
-        err "--systemui-plugin-mode ${plugin_mode} requires MiuiSystemUIPlugin.apk in $WORK_DIR (pass --miui-systemui-plugin or miui_systemui_plugin_url)"
+    if [ $f_h4_sysui -eq 1 ] && [ ! -f "$WORK_DIR/MiuiSystemUI.apk" ]; then
+        err "--hyperos4-systemui-mods requires MiuiSystemUI.apk in $WORK_DIR (pass --miui-systemui or miui_systemui_url)"
+        exit 1
+    fi
+
+    # Resolve --systemui-plugin-mode auto (HyperOS 3+/4 & A15+ => nothing_freestyle, else header_bar if stock plugin present)
+    if [ "$plugin_mode" = "auto" ]; then
+        source "${SCRIPTS_DIR}/core/nothing_plugin.sh"
+        if [ "$api_level" -ge 35 ] && [ -n "$(detect_nothing_plugin_os "$version_name")" ]; then
+            plugin_mode="nothing_freestyle"
+            log "✓ Auto-selected MiuiSystemUIPlugin mode: nothing_freestyle (${version_name}, API ${api_level})"
+        elif [ -f "$WORK_DIR/MiuiSystemUIPlugin.apk" ]; then
+            plugin_mode="header_bar"
+            log "✓ Auto-selected MiuiSystemUIPlugin mode: header_bar (${version_name}, API ${api_level})"
+        else
+            warn "Auto plugin mode skipped: ROM '${version_name}' (API ${api_level}) is not HyperOS 3+/4 A15+ and no stock MiuiSystemUIPlugin.apk was provided."
+            plugin_mode="none"
+        fi
+    fi
+
+    if [ "$plugin_mode" = "nothing_freestyle" ]; then
+        source "${SCRIPTS_DIR}/core/nothing_plugin.sh"
+        if [ "$api_level" -lt 35 ] || [ -z "$(detect_nothing_plugin_os "$version_name")" ]; then
+            err "--systemui-plugin-mode nothing_freestyle requires HyperOS 3/3.1/4 (*OS3*/*OS4*) and Android 15+ (API >= 35). Got version='${version_name}', API=${api_level}."
+            exit 1
+        fi
+        if [ $f_sig -eq 0 ]; then
+            warn "NothingPlugin FreeStyle keeps Xiaomi's original cert with modified DEX (sharedUserId=android.uid.system). Enable --disable-signature-verification to avoid boot/load issues."
+        fi
+    elif [ "$plugin_mode" = "header_bar" ] && [ ! -f "$WORK_DIR/MiuiSystemUIPlugin.apk" ]; then
+        err "--systemui-plugin-mode header_bar requires MiuiSystemUIPlugin.apk in $WORK_DIR (pass --miui-systemui-plugin or miui_systemui_plugin_url)"
         exit 1
     fi
 
@@ -289,6 +324,7 @@ main() {
     [ $f_cn_notif -eq 1 ] && features_csv="${features_csv:+$features_csv,}cn_notification_fix_${cn_notif_mode}"
     [ $f_theme_reset -eq 1 ] && features_csv="${features_csv:+$features_csv,}fix_theme_reset"
     [ $f_epm -eq 1 ] && features_csv="${features_csv:+$features_csv,}extended_power_menu"
+    [ $f_h4_sysui -eq 1 ] && features_csv="${features_csv:+$features_csv,}hyperos4_systemui_mods"
     [ "$plugin_mode" != "none" ] && features_csv="${features_csv:+$features_csv,}systemui_plugin_${plugin_mode}"
     [ $f_rotations -eq 1 ] && features_csv="${features_csv:+$features_csv,}allow_all_rotations"
     [ $f_abm -eq 1 ] && features_csv="${features_csv:+$features_csv,}auto_brightness_min"
@@ -311,7 +347,7 @@ main() {
     if [ $f_cn_notif -eq 1 ] && [ "$cn_notif_mode" = "fcm_surgical" ] && [ -f "$WORK_DIR/services.jar" ] && [ -f "$WORK_DIR/miui-services.jar" ]; then
         defer_cn_smali=1
     fi
-    if [ $f_sig -eq 1 ] || [ $f_kaorios_109 -eq 1 ] || [ $f_theme_reset -eq 1 ] || [ $f_epm -eq 1 ] || [ "$plugin_mode" != "none" ] || [ $f_rotations -eq 1 ] || [ $f_abm -eq 1 ] || [ $f_settings_helper -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ] || { [ $f_cn_notif -eq 1 ] && [ $defer_cn_smali -eq 0 ]; }; then
+    if [ $f_sig -eq 1 ] || [ $f_kaorios_109 -eq 1 ] || [ $f_theme_reset -eq 1 ] || [ $f_epm -eq 1 ] || [ $f_h4_sysui -eq 1 ] || [ "$plugin_mode" = "header_bar" ] || [ $f_rotations -eq 1 ] || [ $f_abm -eq 1 ] || [ $f_settings_helper -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ] || { [ $f_cn_notif -eq 1 ] && [ $defer_cn_smali -eq 0 ]; }; then
         need_apktool=1
     fi
     if [ $need_apktool -eq 1 ]; then
@@ -346,17 +382,34 @@ main() {
         rm -rf "$sv_dir"
     fi
 
-    # 2b. Optional stock MiuiSystemUI.apk DEX-only patch for Extended Power Menu (works without LSPosed!)
-    if [ $f_epm -eq 1 ] && [ -f "$WORK_DIR/MiuiSystemUI.apk" ]; then
-        python3 "${SCRIPTS_DIR}/patches/extended_power_menu.py" \
-            --target miui-systemui \
-            --apk "$WORK_DIR/MiuiSystemUI.apk" \
-            --out "$WORK_DIR/MiuiSystemUI_patched.apk" \
-            --apktool "${TOOLS_DIR}/apktool.jar"
+    # 2b. Optional stock MiuiSystemUI.apk DEX-only patch (HyperOS 4 mods and/or Extended Power Menu)
+    if [ -f "$WORK_DIR/MiuiSystemUI.apk" ]; then
+        if [ $f_h4_sysui -eq 1 ]; then
+            local h4_args=()
+            [ $f_epm -eq 1 ] && h4_args+=(--with-extended-power-menu)
+            python3 "${SCRIPTS_DIR}/patches/hyperos4_systemui_mods.py" \
+                --apk "$WORK_DIR/MiuiSystemUI.apk" \
+                --out "$WORK_DIR/MiuiSystemUI_patched.apk" \
+                --apktool "${TOOLS_DIR}/apktool.jar" \
+                "${h4_args[@]}"
+        elif [ $f_epm -eq 1 ]; then
+            python3 "${SCRIPTS_DIR}/patches/extended_power_menu.py" \
+                --target miui-systemui \
+                --apk "$WORK_DIR/MiuiSystemUI.apk" \
+                --out "$WORK_DIR/MiuiSystemUI_patched.apk" \
+                --apktool "${TOOLS_DIR}/apktool.jar"
+        fi
     fi
 
-    # 2c. Optional MiuiSystemUIPlugin.apk patcher (header_bar: Clock + Weather + ↻/⏻/⚙ buttons)
-    if [ "$plugin_mode" != "none" ] && [ -f "$WORK_DIR/MiuiSystemUIPlugin.apk" ]; then
+    # 2c. Optional MiuiSystemUIPlugin.apk mod (nothing_freestyle for HyperOS 3+/A15+ or header_bar patcher)
+    if [ "$plugin_mode" = "nothing_freestyle" ]; then
+        source "${SCRIPTS_DIR}/core/nothing_plugin.sh"
+        install_nothing_plugin_freestyle \
+            "$version_name" \
+            "$api_level" \
+            "$WORK_DIR/MiuiSystemUIPlugin_patched.apk" \
+            "${NOTHING_PLUGIN_ZIP:-}" || exit $?
+    elif [ "$plugin_mode" = "header_bar" ] && [ -f "$WORK_DIR/MiuiSystemUIPlugin.apk" ]; then
         python3 "${SCRIPTS_DIR}/patches/systemui_plugin_mod.py" \
             --mode "$plugin_mode" \
             --apk "$WORK_DIR/MiuiSystemUIPlugin.apk" \

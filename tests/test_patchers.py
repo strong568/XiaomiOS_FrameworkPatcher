@@ -20,6 +20,7 @@ import cn_notification_fix
 import disable_secure_flag
 import extended_power_menu
 import fix_theme_reset
+import hyperos4_systemui_mods
 import invoke_custom_a15
 import kaorios_109
 import settings_helper
@@ -919,6 +920,141 @@ class TestXiaomiOSPatchers(unittest.TestCase):
             self.assertIn('<bool name="support_ota_validate">false</bool>', btxt)
             self.assertIn("<item>90</item>", btxt)
             self.assertIn("<item>1</item>", btxt)
+
+    def test_hyperos4_systemui_mods_and_idempotency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "sysui"
+            (root / "smali" / "com" / "android" / "systemui" / "controlcenter" / "policy").mkdir(parents=True)
+            (root / "smali_classes2" / "com" / "android" / "systemui" / "navigationbar" / "views").mkdir(parents=True)
+            (root / "smali_classes2" / "com" / "android" / "systemui" / "qs").mkdir(parents=True)
+            (root / "smali_classes2" / "com" / "android" / "systemui" / "statusbar" / "notification" / "utils").mkdir(parents=True)
+            (root / "smali_classes3" / "com" / "miui" / "systemui" / "modulesettings").mkdir(parents=True)
+            (root / "smali_classes3" / "com" / "miui" / "systemui" / "notification").mkdir(parents=True)
+
+            (root / "smali/com/android/systemui/controlcenter/policy/MiuiNetworkController.smali").write_text(
+                ".method public final listenDataUsage()V\n"
+                "    invoke-virtual {v0}, Lcom/android/systemui/controlcenter/policy/ControlCenterControllerImpl;->isUseControlCenter()Z\n\n"
+                "    move-result v0\n\n"
+                "    const/4 v1, 0x0\n\n"
+                "    if-eqz v0, :cond_0\n\n"
+                "    sget-boolean v0, Lmiuix/os/Build;->IS_INTERNATIONAL_BUILD:Z\n"
+                ".end method\n",
+                encoding="utf-8",
+            )
+            (root / "smali_classes2/com/android/systemui/navigationbar/views/NavigationBar.smali").write_text(
+                ".method public final setImeWindowStatus(IIIZ)V\n"
+                "    iget-boolean p4, p4, Lcom/android/systemui/navigationbar/gestural/EdgeBackGestureHandler;->mInGestureNavMode:Z\n\n"
+                "    if-eqz p4, :cond_0\n\n"
+                "    sget-boolean p4, Lmiui/os/Build;->IS_INTERNATIONAL_BUILD:Z\n\n"
+                "    if-nez p4, :cond_0\n"
+                ".end method\n",
+                encoding="utf-8",
+            )
+            (root / "smali_classes2/com/android/systemui/qs/MiuiNotificationHeaderView.smali").write_text(
+                ".method public final onFinishInflate()V\n"
+                "    invoke-virtual {p0}, Lcom/android/systemui/qs/MiuiNotificationHeaderView;->updateCarrierText$1()V\n\n"
+                "    return-void\n"
+                ".end method\n",
+                encoding="utf-8",
+            )
+            (root / "smali_classes2/com/android/systemui/statusbar/notification/utils/FocusUtils.smali").write_text(
+                ".method public static isFocusNotification(Landroid/app/Notification;)Z\n"
+                "    .locals 3\n\n"
+                "    const/4 v0, 0x0\n\n"
+                "    if-nez p0, :cond_1\n\n"
+                "    if-eqz p0, :cond_0\n\n"
+                "    :cond_0\n    return v0\n\n"
+                "    :cond_1\n    const/4 p0, 0x1\n    return p0\n"
+                ".end method\n",
+                encoding="utf-8",
+            )
+            (root / "smali_classes3/com/miui/systemui/modulesettings/NotificationSettings.smali").write_text(
+                ".field public static final URI_AGGREGATE:Landroid/net/Uri;\n"
+                "    sput-object v0, Lcom/miui/systemui/modulesettings/NotificationSettings;->URI_AGGREGATE:Landroid/net/Uri;\n\n"
+                "    return-void\n",
+                encoding="utf-8",
+            )
+            (root / "smali_classes3/com/miui/systemui/SettingsManager.smali").write_text(
+                ".field public final notifStyleListeners:Ljava/util/List;\n"
+                "    invoke-virtual {p0, v7, v0}, Lcom/miui/systemui/SettingsManager;->registerObserver(Landroid/net/Uri;Lkotlin/jvm/functions/Function0;)V\n\n"
+                "    return-void\n"
+                "    invoke-virtual {p0}, Lcom/miui/systemui/SettingsManager;->onWakeupForNotificationChanged()V\n"
+                ".method public final onWakeupForNotificationChanged()V\n.end method\n",
+                encoding="utf-8",
+            )
+            (root / "smali_classes3/com/miui/systemui/notification/NotificationSettingsHelper.smali").write_text(
+                ".method public static showGoogleStyle()Z\n.end method\n",
+                encoding="utf-8",
+            )
+
+            edits = hyperos4_systemui_mods.patch_hyperos4_systemui_smali(
+                root, dimen_id_map={"0x7f071956": "0x7f072222"}
+            )
+            self.assertGreater(edits, 45)
+            self.assertIn("const/4 v1, 0x1", (root / "smali/com/android/systemui/controlcenter/policy/MiuiNetworkController.smali").read_text())
+            self.assertIn("if-eqz p4, :cond_0\n", (root / "smali_classes2/com/android/systemui/navigationbar/views/NavigationBar.smali").read_text())
+            self.assertIn("HeaderWeather;->attach", (root / "smali_classes2/com/android/systemui/qs/MiuiNotificationHeaderView.smali").read_text())
+            self.assertIn("ShadeNotificationPolicy;->useOriginalCard", (root / "smali_classes2/com/android/systemui/statusbar/notification/utils/FocusUtils.smali").read_text())
+            self.assertIn("0x7f072222", (root / "smali_classes5/com/mod/dualsignal/TypeSideLayout.smali").read_text())
+            self.assertTrue((root / "smali_classes6/com/miui/systemui/SettingsManager$13.smali").is_file())
+            self.assertTrue((root / "smali_classes7/com/miui/systemui/mi17/OwnerPrivacyHost.smali").is_file())
+            # Verify idempotency
+            self.assertEqual(
+                hyperos4_systemui_mods.patch_hyperos4_systemui_smali(root, dimen_id_map={"0x7f071956": "0x7f072222"}),
+                0,
+            )
+
+    def test_nothing_plugin_freestyle_helper(self):
+        script = ROOT / "scripts" / "core" / "nothing_plugin.sh"
+        log_sh = ROOT / "scripts" / "core" / "logging.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            fake_zip = t / "np.zip"
+            os3_apk = t / "os3.apk"
+            os4_apk = t / "os4.apk"
+            for apk_path, marker in ((os3_apk, b"os3-manifest"), (os4_apk, b"os4-manifest")):
+                with zipfile.ZipFile(apk_path, "w") as zf:
+                    zf.writestr("AndroidManifest.xml", marker)
+            with zipfile.ZipFile(fake_zip, "w") as zf:
+                zf.write(os3_apk, "files/OS3/MIUISystemUIPlugin.apk")
+                zf.write(os4_apk, "files/OS4/MIUISystemUIPlugin.apk")
+
+            def run_fn(cmd: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    ["bash", "-c", f'source "{log_sh}" && source "{script}" && {cmd}'],
+                    capture_output=True,
+                    text=True,
+                )
+
+            # OS detection
+            self.assertEqual(run_fn('detect_nothing_plugin_os "OS3.0.303.0.WMCMIXM"').stdout.strip(), "OS3")
+            self.assertEqual(run_fn('detect_nothing_plugin_os "OS4.0.2.0.XPKTWXM"').stdout.strip(), "OS4")
+            self.assertEqual(run_fn('detect_nothing_plugin_os "OS2.0.100.0.VMCMIXM"').stdout.strip(), "")
+
+            # API < 35 rejected with exit code 2
+            out_skip = t / "skip.apk"
+            r_old = run_fn(f'install_nothing_plugin_freestyle "OS3.0.1.0" 34 "{out_skip}" "{fake_zip}"')
+            self.assertEqual(r_old.returncode, 2)
+            self.assertFalse(out_skip.exists())
+
+            # Non-OS3/OS4 rejected with exit code 2
+            r_os2 = run_fn(f'install_nothing_plugin_freestyle "OS2.0.100.0" 35 "{out_skip}" "{fake_zip}"')
+            self.assertEqual(r_os2.returncode, 2)
+            self.assertFalse(out_skip.exists())
+
+            # OS3 extraction on API 35
+            out_os3 = t / "out_os3.apk"
+            r_os3 = run_fn(f'install_nothing_plugin_freestyle "OS3.0.303.0.WMCMIXM" 35 "{out_os3}" "{fake_zip}"')
+            self.assertEqual(r_os3.returncode, 0, r_os3.stdout + r_os3.stderr)
+            with zipfile.ZipFile(out_os3) as zf:
+                self.assertEqual(zf.read("AndroidManifest.xml"), b"os3-manifest")
+
+            # OS4 extraction on API 37
+            out_os4 = t / "out_os4.apk"
+            r_os4 = run_fn(f'install_nothing_plugin_freestyle "OS4.0.2.0.XPKTWXM" 37 "{out_os4}" "{fake_zip}"')
+            self.assertEqual(r_os4.returncode, 0, r_os4.stdout + r_os4.stderr)
+            with zipfile.ZipFile(out_os4) as zf:
+                self.assertEqual(zf.read("AndroidManifest.xml"), b"os4-manifest")
 
 
 if __name__ == "__main__":

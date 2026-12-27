@@ -102,14 +102,25 @@ on:
         required: false
         default: false
         type: boolean
+      hyperos4_systemui_mods:
+        description: 'HyperOS 4 MiuiSystemUI.apk mods (HeaderWeather, DualSignal, NotifAppIcon, mi17 privacy/focus, DataUsage, IME bottom — requires miui_systemui_url)'
+        required: false
+        default: false
+        type: boolean
       systemui_plugin_mode:
-        description: 'MiuiSystemUIPlugin.apk mod: none or header_bar (Clock + Weather + ↻/⏻/⚙ buttons)'
+        description: 'MiuiSystemUIPlugin.apk mod: none, auto (NothingPlugin FreeStyle on HyperOS 3+/A15+, else header_bar), nothing_freestyle (HyperOS 3/3.1/4 | A15+), or header_bar (A13+)'
         required: false
         default: 'none'
         type: choice
         options:
           - 'none'
+          - 'auto'
+          - 'nothing_freestyle'
           - 'header_bar'
+      nothing_plugin_url:
+        description: 'Optional override URL/GDrive link for NothingPlugin_FreeStyle_1.0.zip (empty = default pinned link + SHA-256)'
+        required: false
+        type: string
       allow_all_rotations:
         description: 'Allow All Rotations (360°/180° rotation via Settings.System allow_all_rotations)'
         required: false
@@ -263,6 +274,8 @@ jobs:
           [ "${{ inputs.disable_signature_verification }}" = "true" ] && ARGS+=(--disable-signature-verification)
           [ "${{ inputs.fix_theme_reset }}" = "true" ] && ARGS+=(--fix-theme-reset)
           [ "${{ inputs.extended_power_menu }}" = "true" ] && ARGS+=(--extended-power-menu)
+          [ "${{ inputs.hyperos4_systemui_mods }}" = "true" ] && ARGS+=(--hyperos4-systemui-mods)
+          [ -n "${{ inputs.nothing_plugin_url }}" ] && ARGS+=(--nothing-plugin-zip "${{ inputs.nothing_plugin_url }}")
           [ "${{ inputs.allow_all_rotations }}" = "true" ] && ARGS+=(--allow-all-rotations)
           [ "${{ inputs.auto_brightness_min }}" = "true" ] && ARGS+=(--auto-brightness-min)
           [ "${{ inputs.add_settings_helper }}" = "true" ] && ARGS+=(--add-settings-helper)
@@ -319,6 +332,7 @@ jobs:
             - **CN Notification / FCM Mode:** `${{ inputs.cn_notification_mode }}` (auto-enabled when `rom_region=cn`)
             - **Fix Theme & Font Auto-Reset:** ${{ inputs.fix_theme_reset }}
             - **Extended Power Menu:** ${{ inputs.extended_power_menu }}
+            - **HyperOS 4 MiuiSystemUI Mods:** ${{ inputs.hyperos4_systemui_mods }}
             - **MiuiSystemUIPlugin Mode:** `${{ inputs.systemui_plugin_mode }}`
             - **Allow All Rotations:** ${{ inputs.allow_all_rotations }}
             - **Auto Brightness Min:** ${{ inputs.auto_brightness_min }}

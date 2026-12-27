@@ -44,12 +44,29 @@ EOF
     if [ -f "${WORK_DIR}/MiuiSystemUI_patched.apk" ]; then
         mkdir -p "$build_dir/system/system_ext/priv-app/MiuiSystemUI"
         cp "${WORK_DIR}/MiuiSystemUI_patched.apk" "$build_dir/system/system_ext/priv-app/MiuiSystemUI/MiuiSystemUI.apk"
-        log "  • Bundled patched MiuiSystemUI.apk (Stock-ROM Extended Power Menu)"
+        case "$features_csv" in
+            *hyperos4_systemui_mods*extended_power_menu*|*extended_power_menu*hyperos4_systemui_mods*)
+                log "  • Bundled patched MiuiSystemUI.apk (HyperOS 4 Mods + Extended Power Menu)"
+                ;;
+            *hyperos4_systemui_mods*)
+                log "  • Bundled patched MiuiSystemUI.apk (HyperOS 4 Mod Pack)"
+                ;;
+            *)
+                log "  • Bundled patched MiuiSystemUI.apk (Stock-ROM Extended Power Menu)"
+                ;;
+        esac
     fi
     if [ -f "${WORK_DIR}/MiuiSystemUIPlugin_patched.apk" ]; then
         mkdir -p "$build_dir/system/system_ext/priv-app/MiuiSystemUIPlugin"
         cp "${WORK_DIR}/MiuiSystemUIPlugin_patched.apk" "$build_dir/system/system_ext/priv-app/MiuiSystemUIPlugin/MiuiSystemUIPlugin.apk"
-        log "  • Bundled patched MiuiSystemUIPlugin.apk (Control Center Header Bar)"
+        case "$features_csv" in
+            *nothing_freestyle*)
+                log "  • Bundled MiuiSystemUIPlugin.apk (NothingPlugin FreeStyle 1.0)"
+                ;;
+            *)
+                log "  • Bundled patched MiuiSystemUIPlugin.apk (Control Center Header Bar)"
+                ;;
+        esac
     fi
     if [ -f "${WORK_DIR}/device_features_patched.xml" ]; then
         local df_name="${DEVICE_FEATURES_BASENAME:-${device_name}.xml}"

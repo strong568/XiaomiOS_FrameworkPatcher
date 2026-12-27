@@ -66,8 +66,11 @@ if [ -f "$PLUGIN_SRC" ]; then
     /product/priv-app/MiuiSystemUIPlugin/MiuiSystemUIPlugin.apk \
     /product/priv-app/MIUISystemUIPlugin/MIUISystemUIPlugin.apk \
     /product/app/MiuiSystemUIPlugin/MiuiSystemUIPlugin.apk \
+    /product/app/MIUISystemUIPlugin/MIUISystemUIPlugin.apk \
     /system/priv-app/MiuiSystemUIPlugin/MiuiSystemUIPlugin.apk \
-    /system/priv-app/MIUISystemUIPlugin/MIUISystemUIPlugin.apk; do
+    /system/priv-app/MIUISystemUIPlugin/MIUISystemUIPlugin.apk \
+    /system/app/MiuiSystemUIPlugin/MiuiSystemUIPlugin.apk \
+    /system/app/MIUISystemUIPlugin/MIUISystemUIPlugin.apk; do
     if [ -f "$_cand" ]; then
       _rel="${_cand#/system}"
       _dst="$MODPATH/system${_rel}"
