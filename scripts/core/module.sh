@@ -118,6 +118,80 @@ EOF
                 log "  • Bundled KaoriosToolbox 2.0.6.4 APK"
             fi
         fi
+    elif [ "$kaorios_mode" = "2.0.6.2" ]; then
+        local k2062_payload="${WORK_DIR}/kaorios_2062_payload"
+        local k2062_tpl="${PROJECT_ROOT}/templates/kaorios-2062"
+        if [ -d "$k2062_payload" ]; then
+            log "Packaging KaoriosToolbox 2.0.6.2 (Stable) components (libkaoripif.so + APK + permissions + sepolicy + post-boot props)..."
+            if [ -f "$k2062_payload/system/lib64/libkaoripif.so" ]; then
+                mkdir -p "$build_dir/system/lib64"
+                cp "$k2062_payload/system/lib64/libkaoripif.so" "$build_dir/system/lib64/libkaoripif.so"
+            fi
+            if [ -f "$k2062_payload/system/lib/libkaoripif.so" ]; then
+                mkdir -p "$build_dir/system/lib"
+                cp "$k2062_payload/system/lib/libkaoripif.so" "$build_dir/system/lib/libkaoripif.so"
+            fi
+            if [ -f "$k2062_tpl/com.kousei.kaorios.xml" ]; then
+                mkdir -p "$build_dir/system/etc/permissions"
+                cp "$k2062_tpl/com.kousei.kaorios.xml" "$build_dir/system/etc/permissions/com.kousei.kaorios.xml"
+            fi
+            [ -f "$k2062_tpl/sepolicy.rule" ] && cp "$k2062_tpl/sepolicy.rule" "$build_dir/sepolicy.rule"
+            if [ -f "$k2062_payload/KaoriosToolbox.apk" ]; then
+                mkdir -p "$build_dir/system/priv-app/KaoriosToolbox"
+                cp "$k2062_payload/KaoriosToolbox.apk" "$build_dir/system/priv-app/KaoriosToolbox/KaoriosToolbox.apk"
+                unzip -qo "$k2062_payload/KaoriosToolbox.apk" "lib/*" -d "$build_dir/system/priv-app/KaoriosToolbox/" 2>/dev/null || true
+                log "  • Bundled KaoriosToolbox 2.0.6.2 APK & extracted native libs"
+            fi
+            cat >> "$build_dir/service.sh" <<'EOF'
+
+# Kaorios Toolbox 2.0.6.2 post-boot Play Integrity properties (safe after boot_completed=1)
+_k2062_find_resetprop() {
+    if command -v resetprop >/dev/null 2>&1; then
+        command -v resetprop
+        return 0
+    fi
+    for _p in /data/adb/ksu/bin/resetprop /data/adb/magisk/resetprop /data/adb/ap/bin/resetprop; do
+        if [ -x "$_p" ]; then
+            echo "$_p"
+            return 0
+        fi
+    done
+    return 1
+}
+
+if _K2062_RP=$(_k2062_find_resetprop); then
+    for _item in \
+        ro.boot.verifiedbootstate=green \
+        ro.boot.veritymode=enforcing \
+        vendor.boot.vbmeta.device_state=locked \
+        ro.secureboot.lockstate=locked \
+        ro.boot.flash.locked=1 \
+        ro.boot.vbmeta.device_state=locked \
+        ro.boot.selinux=enforcing \
+        sys.oem_unlock_allowed=0 \
+        ro.boot.veritymode.managed=yes \
+        ro.debuggable=0 \
+        ro.force.debuggable=0 \
+        ro.secure=1 \
+        vendor.boot.verifiedbootstate=green; do
+        "$_K2062_RP" -n "${_item%%=*}" "${_item#*=}" >/dev/null 2>&1 || true
+    done
+    for _item in \
+        ro.boot.warranty_bit=0 \
+        ro.vendor.boot.warranty_bit=0 \
+        ro.vendor.warranty_bit=0 \
+        ro.warranty_bit=0 \
+        ro.boot.realmebootstate=green \
+        ro.boot.realme.lockstate=1; do
+        if [ -n "$(getprop "${_item%%=*}")" ]; then
+            "$_K2062_RP" -n "${_item%%=*}" "${_item#*=}" >/dev/null 2>&1 || true
+        fi
+    done
+fi
+EOF
+        else
+            warn "KaoriosToolbox 2.0.6.2 payload directory not found at $k2062_payload"
+        fi
     elif [ "$kaorios_mode" = "1.0.9" ]; then
         local k1_dir="${PROJECT_ROOT}/kaorios_toolbox"
         if [ -d "$k1_dir" ]; then

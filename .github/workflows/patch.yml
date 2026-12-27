@@ -33,11 +33,11 @@ on:
         required: true
         type: string
       framework_url:
-        description: 'Direct/GDrive URL to framework.jar (required for Signature Bypass, Kaorios 2.0.6.4, or Kaorios 1.0.9)'
+        description: 'Direct/GDrive URL to framework.jar (required for Signature Bypass or Kaorios 2.0.6.2 / 2.0.6.4 / 1.0.9)'
         required: false
         type: string
       services_url:
-        description: 'Direct/GDrive URL to services.jar (required for Signature Bypass, Kaorios 2.0.6.4, Surgical CN FCM, Secure Flag, or FakeGApps)'
+        description: 'Direct/GDrive URL to services.jar (required for Signature Bypass, Kaorios 2.0.6.2 / 2.0.6.4, Surgical CN FCM, Secure Flag, or FakeGApps)'
         required: false
         type: string
       miui_services_url:
@@ -66,11 +66,12 @@ on:
         default: true
         type: boolean
       kaorios_mode:
-        description: 'Kaorios Toolbox version & APK variant (2.0.6.4 latest / 1.0.9 legacy / none)'
+        description: 'Kaorios Toolbox version & APK variant (2.0.6.2 stable / 2.0.6.4 beta / 1.0.9 legacy / none)'
         required: false
-        default: '2.0.6.4-miuix'
+        default: '2.0.6.2'
         type: choice
         options:
+          - '2.0.6.2'
           - '2.0.6.4-miuix'
           - '2.0.6.4-standard'
           - '2.0.6.4-none'
@@ -178,16 +179,17 @@ jobs:
           sudo apt-get install -y zip unzip curl wget python3 python3-pip
           pip3 install --break-system-packages gdown || pip3 install gdown
 
-      - name: Cache tools (apktool, Kaorios-Patcher CLI & FCM Fix v1.5)
+      - name: Cache tools (apktool, Kaorios 2.0.6.2/2.0.6.4 & FCM Fix v1.5)
         uses: actions/cache@v4
         with:
           path: |
             tools/apktool.jar
+            tools/kaorios-2.0.6.2
             tools/kaorios-patcher-all.jar
             tools/HyperOS_FCM_OnTheFly_Fix-v1.5.zip
             tools/fcm-host
             ~/.gradle/caches
-          key: xiaomios-tools-2.0.6.4-fcm1.5-${{ runner.os }}-${{ hashFiles('tools/versions.lock') }}
+          key: xiaomios-tools-2.0.6.2-2.0.6.4-fcm1.5-${{ runner.os }}-${{ hashFiles('tools/versions.lock') }}
 
       - name: Download input JARs & optional SystemUI APKs
         env:
@@ -266,6 +268,7 @@ jobs:
 
           # Parse kaorios_mode -> version + APK variant
           case "${{ inputs.kaorios_mode }}" in
+            2.0.6.2)          K_VER="2.0.6.2"; K_VAR="standard" ;;
             2.0.6.4-miuix)    K_VER="2.0.6.4"; K_VAR="miuix" ;;
             2.0.6.4-standard) K_VER="2.0.6.4"; K_VAR="standard" ;;
             2.0.6.4-none)     K_VER="2.0.6.4"; K_VAR="none" ;;
