@@ -617,12 +617,21 @@ class TestXiaomiOSPatchers(unittest.TestCase):
             # Idempotency
             self.assertEqual(extended_power_menu.patch_services(sv_root), 0)
 
-            # 3. Stock MiuiSystemUI.apk smali patcher (GlobalActionsComponent + ShutdownInteractor$LocalReceiver)
+            # 3. Stock MiuiSystemUI.apk smali patcher (3-Pill Glass UI hooks + reboot(I) sync + 16 smali files)
             ui_root = Path(tmp) / "ui"
             gac = ui_root / "smali_classes2" / "com" / "android" / "systemui" / "globalactions" / "GlobalActionsComponent.smali"
             gac.parent.mkdir(parents=True)
             gac.write_text(
                 """.class public final Lcom/android/systemui/globalactions/GlobalActionsComponent;
+.method public final handleShowGlobalActionsMenu()V
+    .locals 0
+    .prologue
+    return-void
+.end method
+.method public final handleShowOrHideGlobalActionsMenu()V
+    .registers 1
+    return-void
+.end method
 .method public final reboot(Z)V
     .locals 2
     iget-object p0, p0, Lcom/android/systemui/globalactions/GlobalActionsComponent;->mBarService:Lcom/android/internal/statusbar/IStatusBarService;
@@ -644,10 +653,20 @@ class TestXiaomiOSPatchers(unittest.TestCase):
 """,
                 encoding="utf-8",
             )
-            self.assertEqual(extended_power_menu.patch_miui_systemui_smali(ui_root), 5)
-            self.assertIn("XiaomiOSPowerMenu;->onReboot(", gac.read_text())
+            # 2 menu hooks + 2 reboot(Z)->reboot(I) files + 16 XiaomiOSPowerMenu*.smali files = 20
+            self.assertEqual(extended_power_menu.patch_miui_systemui_smali(ui_root), 20)
+            gac_txt = gac.read_text()
+            self.assertIn(".locals 1", gac_txt)
+            self.assertIn(".registers 2", gac_txt)
+            self.assertIn("XiaomiOSPowerMenu;->show(Lcom/android/systemui/globalactions/GlobalActionsComponent;)Z", gac_txt)
+            self.assertIn("XiaomiOSPowerMenu;->showOrHide(Lcom/android/systemui/globalactions/GlobalActionsComponent;)Z", gac_txt)
+            self.assertIn("IStatusBarService;->reboot(I)V", gac_txt)
+            self.assertNotIn("IStatusBarService;->reboot(Z)V", gac_txt)
             self.assertIn("IStatusBarService;->reboot(I)V", lr.read_text())
-            self.assertTrue((ui_root / "smali_classes4" / "com" / "android" / "systemui" / "globalactions" / "XiaomiOSPowerMenu.smali").is_file())
+            injected_dir = ui_root / "smali_classes4" / "com" / "android" / "systemui" / "globalactions"
+            self.assertTrue((injected_dir / "XiaomiOSPowerMenu.smali").is_file())
+            self.assertTrue((injected_dir / "XiaomiOSPowerMenu$PillSliderView.smali").is_file())
+            self.assertEqual(len(list(injected_dir.glob("XiaomiOSPowerMenu*.smali"))), 16)
             self.assertEqual(extended_power_menu.patch_miui_systemui_smali(ui_root), 0)
 
     def test_allow_all_rotations_auto_brightness_min_and_settings_helper(self):

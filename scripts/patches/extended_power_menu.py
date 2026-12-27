@@ -18,12 +18,13 @@ Supports BOTH modded MiuiSystemUI (Xiaomi.eu / HyperHT) AND stock MiuiSystemUI.a
   MiuiSystemUI.apk (--target miui-systemui --apk <in.apk> --out <out.apk> --apktool <apktool.jar>):
     - DEX-only patching (keeps AndroidManifest.xml, resources.arsc, res/, lib/, META-INF/
       100% byte-exact untouched with proper 4-byte / 16KB alignment!).
-    - Redirects GlobalActionsComponent.reboot(Z)V -> XiaomiOSPowerMenu.onReboot(IStatusBarService, boolean),
-      which preserves Xiaomi's stock Power Slider (MiuiSystemUIPlugin.apk) and pops up a native
-      Dark/Light-adaptive Power Menu dialog (Reboot / Recovery / Fastboot / FastbootD / Safe Mode)
-      when sliding UP to reboot.
-    - Updates all other IStatusBarService.reboot(Z)V callers (e.g. ShutdownInteractor$LocalReceiver,
-      ShutDownPasswordUtils$LocalReceiver) to reboot(I)V so shutdown-password reboot never crashes.
+    - Hooks GlobalActionsComponent.handleShowGlobalActionsMenu() (and handleShowOrHideGlobalActionsMenu()
+      on HyperOS 4) to launch XiaomiOSPowerMenu: a fullscreen frosted-glass 3-Pill HyperOS
+      vertical slider Power Menu (Fastboot/Recovery | Power off/Reboot | Airplane/Silent)
+      with Vietnamese/English localization, haptic feedback, and spring physics — ZERO LSPosed
+      and ZERO external APK resources required.
+    - Updates all IStatusBarService.reboot(Z)V callers (GlobalActionsComponent,
+      ShutdownInteractor$LocalReceiver, ShutDownPasswordUtils$LocalReceiver, etc.) to reboot(I)V.
 """
 
 from __future__ import annotations
@@ -31,7 +32,6 @@ from __future__ import annotations
 import argparse
 import re
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
@@ -39,6 +39,10 @@ import zipfile
 from pathlib import Path
 
 from smali_utils import _iter_method_spans, find_smali_file, find_smali_files_containing
+
+DEFAULT_UI_PACK_DIR = (
+    Path(__file__).resolve().parent.parent.parent / "templates" / "smali-packs" / "extended_power_menu_ui"
+)
 
 REBOOT_TASK_CLASS = "Lcom/android/server/statusbar/StatusBarManagerService$XiaomiOSRebootTask;"
 REBOOT_TASK_SMALI = """.class final Lcom/android/server/statusbar/StatusBarManagerService$XiaomiOSRebootTask;
@@ -72,272 +76,6 @@ REBOOT_TASK_SMALI = """.class final Lcom/android/server/statusbar/StatusBarManag
 
     invoke-static {v0}, Lcom/android/server/statusbar/StatusBarManagerService;->xiaomiosRebootRun(Ljava/lang/String;)V
 
-    return-void
-.end method
-"""
-
-POWER_MENU_SMALI = """.class public final Lcom/android/systemui/globalactions/XiaomiOSPowerMenu;
-.super Ljava/lang/Object;
-
-
-# direct methods
-.method public static onReboot(Lcom/android/internal/statusbar/IStatusBarService;Z)V
-    .locals 2
-
-    if-eqz p0, :cond_ret
-
-    if-eqz p1, :cond_show
-
-    :try_start_sm
-    const/4 v0, 0x1
-    invoke-interface {p0, v0}, Lcom/android/internal/statusbar/IStatusBarService;->reboot(I)V
-    :try_end_sm
-    .catchall {:try_start_sm .. :try_end_sm} :catch_sm
-
-    :catch_sm
-    return-void
-
-    :cond_show
-    :try_start_post
-    new-instance v0, Landroid/os/Handler;
-    invoke-static {}, Landroid/os/Looper;->getMainLooper()Landroid/os/Looper;
-    move-result-object v1
-    invoke-direct {v0, v1}, Landroid/os/Handler;-><init>(Landroid/os/Looper;)V
-
-    new-instance v1, Lcom/android/systemui/globalactions/XiaomiOSPowerMenu$ShowRunnable;
-    invoke-direct {v1, p0}, Lcom/android/systemui/globalactions/XiaomiOSPowerMenu$ShowRunnable;-><init>(Lcom/android/internal/statusbar/IStatusBarService;)V
-
-    invoke-virtual {v0, v1}, Landroid/os/Handler;->post(Ljava/lang/Runnable;)Z
-    :try_end_post
-    .catchall {:try_start_post .. :try_end_post} :catch_post
-
-    return-void
-
-    :catch_post
-    :try_start_fb
-    const/4 v0, 0x0
-    invoke-interface {p0, v0}, Lcom/android/internal/statusbar/IStatusBarService;->reboot(I)V
-    :try_end_fb
-    .catchall {:try_start_fb .. :try_end_fb} :catch_fb
-
-    :catch_fb
-    :cond_ret
-    return-void
-.end method
-"""
-
-POWER_MENU_SHOW_RUNNABLE_SMALI = """.class final Lcom/android/systemui/globalactions/XiaomiOSPowerMenu$ShowRunnable;
-.super Ljava/lang/Object;
-
-# interfaces
-.implements Ljava/lang/Runnable;
-
-
-# instance fields
-.field private final mBarService:Lcom/android/internal/statusbar/IStatusBarService;
-
-
-# direct methods
-.method constructor <init>(Lcom/android/internal/statusbar/IStatusBarService;)V
-    .locals 0
-
-    invoke-direct {p0}, Ljava/lang/Object;-><init>()V
-
-    iput-object p1, p0, Lcom/android/systemui/globalactions/XiaomiOSPowerMenu$ShowRunnable;->mBarService:Lcom/android/internal/statusbar/IStatusBarService;
-
-    return-void
-.end method
-
-
-# virtual methods
-.method public run()V
-    .locals 6
-
-    :try_start_main
-    invoke-static {}, Landroid/app/ActivityThread;->currentApplication()Landroid/app/Application;
-    move-result-object v0
-
-    if-nez v0, :cond_ctx_ok
-
-    iget-object v1, p0, Lcom/android/systemui/globalactions/XiaomiOSPowerMenu$ShowRunnable;->mBarService:Lcom/android/internal/statusbar/IStatusBarService;
-    const/4 v2, 0x0
-    invoke-interface {v1, v2}, Lcom/android/internal/statusbar/IStatusBarService;->reboot(I)V
-    return-void
-
-    :cond_ctx_ok
-    invoke-virtual {v0}, Landroid/content/Context;->getResources()Landroid/content/res/Resources;
-    move-result-object v1
-    invoke-virtual {v1}, Landroid/content/res/Resources;->getConfiguration()Landroid/content/res/Configuration;
-    move-result-object v1
-    iget v1, v1, Landroid/content/res/Configuration;->uiMode:I
-    and-int/lit8 v1, v1, 0x30
-    const/16 v2, 0x20
-    if-ne v1, v2, :cond_light
-    const/4 v1, 0x4
-    goto :goto_theme
-
-    :cond_light
-    const/4 v1, 0x5
-
-    :goto_theme
-    new-instance v2, Landroid/app/AlertDialog$Builder;
-    invoke-direct {v2, v0, v1}, Landroid/app/AlertDialog$Builder;-><init>(Landroid/content/Context;I)V
-
-    const-string v3, "Power Menu"
-    invoke-virtual {v2, v3}, Landroid/app/AlertDialog$Builder;->setTitle(Ljava/lang/CharSequence;)Landroid/app/AlertDialog$Builder;
-
-    const/4 v3, 0x5
-    new-array v3, v3, [Ljava/lang/CharSequence;
-
-    const/4 v4, 0x0
-    const-string v5, "Reboot"
-    aput-object v5, v3, v4
-
-    const/4 v4, 0x1
-    const-string v5, "Recovery"
-    aput-object v5, v3, v4
-
-    const/4 v4, 0x2
-    const-string v5, "Fastboot (Bootloader)"
-    aput-object v5, v3, v4
-
-    const/4 v4, 0x3
-    const-string v5, "FastbootD"
-    aput-object v5, v3, v4
-
-    const/4 v4, 0x4
-    const-string v5, "Safe Mode"
-    aput-object v5, v3, v4
-
-    new-instance v4, Lcom/android/systemui/globalactions/XiaomiOSPowerMenu$ClickListener;
-    iget-object v5, p0, Lcom/android/systemui/globalactions/XiaomiOSPowerMenu$ShowRunnable;->mBarService:Lcom/android/internal/statusbar/IStatusBarService;
-    invoke-direct {v4, v5}, Lcom/android/systemui/globalactions/XiaomiOSPowerMenu$ClickListener;-><init>(Lcom/android/internal/statusbar/IStatusBarService;)V
-
-    invoke-virtual {v2, v3, v4}, Landroid/app/AlertDialog$Builder;->setItems([Ljava/lang/CharSequence;Landroid/content/DialogInterface$OnClickListener;)Landroid/app/AlertDialog$Builder;
-
-    const-string v3, "Cancel"
-    const/4 v4, 0x0
-    invoke-virtual {v2, v3, v4}, Landroid/app/AlertDialog$Builder;->setNegativeButton(Ljava/lang/CharSequence;Landroid/content/DialogInterface$OnClickListener;)Landroid/app/AlertDialog$Builder;
-
-    invoke-virtual {v2}, Landroid/app/AlertDialog$Builder;->create()Landroid/app/AlertDialog;
-    move-result-object v3
-
-    invoke-virtual {v3}, Landroid/app/AlertDialog;->getWindow()Landroid/view/Window;
-    move-result-object v4
-
-    if-eqz v4, :cond_show_dlg
-    const/16 v5, 0x7d9
-    invoke-virtual {v4, v5}, Landroid/view/Window;->setType(I)V
-    const/high16 v5, 0x80000
-    invoke-virtual {v4, v5}, Landroid/view/Window;->addFlags(I)V
-
-    :cond_show_dlg
-    :try_end_main
-    .catchall {:try_start_main .. :try_end_main} :catch_main
-
-    :try_start_show1
-    invoke-virtual {v3}, Landroid/app/AlertDialog;->show()V
-    :try_end_show1
-    .catchall {:try_start_show1 .. :try_end_show1} :catch_show1
-    return-void
-
-    :catch_show1
-    :try_start_show2
-    if-eqz v4, :cond_fb_call
-    const/16 v5, 0x7d8
-    invoke-virtual {v4, v5}, Landroid/view/Window;->setType(I)V
-    invoke-virtual {v3}, Landroid/app/AlertDialog;->show()V
-    :try_end_show2
-    .catchall {:try_start_show2 .. :try_end_show2} :catch_main
-    return-void
-
-    :catch_main
-    :cond_fb_call
-    :try_start_fb
-    iget-object v1, p0, Lcom/android/systemui/globalactions/XiaomiOSPowerMenu$ShowRunnable;->mBarService:Lcom/android/internal/statusbar/IStatusBarService;
-    const/4 v2, 0x0
-    invoke-interface {v1, v2}, Lcom/android/internal/statusbar/IStatusBarService;->reboot(I)V
-    :try_end_fb
-    .catchall {:try_start_fb .. :try_end_fb} :catch_fb
-
-    :catch_fb
-    return-void
-.end method
-"""
-
-POWER_MENU_CLICK_LISTENER_SMALI = """.class final Lcom/android/systemui/globalactions/XiaomiOSPowerMenu$ClickListener;
-.super Ljava/lang/Object;
-
-# interfaces
-.implements Landroid/content/DialogInterface$OnClickListener;
-
-
-# instance fields
-.field private final mBarService:Lcom/android/internal/statusbar/IStatusBarService;
-
-
-# direct methods
-.method constructor <init>(Lcom/android/internal/statusbar/IStatusBarService;)V
-    .locals 0
-
-    invoke-direct {p0}, Ljava/lang/Object;-><init>()V
-
-    iput-object p1, p0, Lcom/android/systemui/globalactions/XiaomiOSPowerMenu$ClickListener;->mBarService:Lcom/android/internal/statusbar/IStatusBarService;
-
-    return-void
-.end method
-
-
-# virtual methods
-.method public onClick(Landroid/content/DialogInterface;I)V
-    .locals 2
-
-    if-eqz p1, :cond_map
-    :try_start_dis
-    invoke-interface {p1}, Landroid/content/DialogInterface;->dismiss()V
-    :try_end_dis
-    .catchall {:try_start_dis .. :try_end_dis} :catch_dis
-
-    :catch_dis
-    :cond_map
-    const/4 v0, 0x0
-
-    if-nez p2, :cond_chk1
-    const/4 v0, 0x0
-    goto :goto_exec
-
-    :cond_chk1
-    const/4 v1, 0x1
-    if-ne p2, v1, :cond_chk2
-    const/4 v0, 0x2
-    goto :goto_exec
-
-    :cond_chk2
-    const/4 v1, 0x2
-    if-ne p2, v1, :cond_chk3
-    const/4 v0, 0x3
-    goto :goto_exec
-
-    :cond_chk3
-    const/4 v1, 0x3
-    if-ne p2, v1, :cond_chk4
-    const/4 v0, 0x4
-    goto :goto_exec
-
-    :cond_chk4
-    const/4 v1, 0x4
-    if-ne p2, v1, :cond_done
-    const/4 v0, 0x1
-
-    :goto_exec
-    :try_start_rb
-    iget-object v1, p0, Lcom/android/systemui/globalactions/XiaomiOSPowerMenu$ClickListener;->mBarService:Lcom/android/internal/statusbar/IStatusBarService;
-    invoke-interface {v1, v0}, Lcom/android/internal/statusbar/IStatusBarService;->reboot(I)V
-    :try_end_rb
-    .catchall {:try_start_rb .. :try_end_rb} :catch_rb
-
-    :catch_rb
-    :cond_done
     return-void
 .end method
 """
@@ -599,29 +337,98 @@ def patch_services(decompile_dir: Path) -> int:
     return total
 
 
-def patch_miui_systemui_smali(decompile_dir: Path) -> int:
-    """Patch decompiled MiuiSystemUI smali tree for Stock-ROM Extended Power Menu."""
+def _inject_global_actions_menu_hook(gac_path: Path) -> int:
+    """Hook handleShowGlobalActionsMenu()V (and handleShowOrHideGlobalActionsMenu()V on HyperOS 4)."""
+    lines = gac_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    hook_specs = [
+        (
+            "handleShowGlobalActionsMenu()V",
+            "Lcom/android/systemui/globalactions/XiaomiOSPowerMenu;->show(Lcom/android/systemui/globalactions/GlobalActionsComponent;)Z",
+            ":cond_xiaomios_pm_stock",
+        ),
+        (
+            "handleShowOrHideGlobalActionsMenu()V",
+            "Lcom/android/systemui/globalactions/XiaomiOSPowerMenu;->showOrHide(Lcom/android/systemui/globalactions/GlobalActionsComponent;)Z",
+            ":cond_xiaomios_pm_toggle",
+        ),
+    ]
+
+    edits = 0
+    for method_sig, hook_call, fallback_label in hook_specs:
+        sig_pat = re.compile(rf"\b{re.escape(method_sig)}$")
+        for start, end, header in _iter_method_spans(lines):
+            if not sig_pat.search(header.strip()):
+                continue
+            body_text = "\n".join(lines[start : end + 1])
+            if hook_call in body_text:
+                break
+
+            reg_idx = -1
+            for i in range(start + 1, end):
+                stripped = lines[i].strip()
+                m_loc = re.match(r"^\.locals\s+(\d+)$", stripped)
+                if m_loc:
+                    reg_idx = i
+                    if int(m_loc.group(1)) < 1:
+                        lines[i] = "    .locals 1"
+                    break
+                m_reg = re.match(r"^\.registers\s+(\d+)$", stripped)
+                if m_reg:
+                    reg_idx = i
+                    if int(m_reg.group(1)) < 2:
+                        lines[i] = "    .registers 2"
+                    break
+
+            if reg_idx == -1:
+                continue
+
+            ins_idx = reg_idx + 1
+            while ins_idx < end:
+                s = lines[ins_idx].strip()
+                if s.startswith(".annotation"):
+                    ins_idx += 1
+                    while ins_idx < end and lines[ins_idx].strip() != ".end annotation":
+                        ins_idx += 1
+                    ins_idx += 1
+                    continue
+                if s == "" or s.startswith("#") or s.startswith(".param") or s == ".end param" or s == ".prologue":
+                    ins_idx += 1
+                    continue
+                break
+
+            snippet = [
+                f"    invoke-static {{p0}}, {hook_call}",
+                "    move-result v0",
+                f"    if-eqz v0, {fallback_label}",
+                "    return-void",
+                f"    {fallback_label}",
+            ]
+            lines[ins_idx:ins_idx] = snippet
+            edits += 1
+            print(f"[INFO]   ✓ {gac_path.name}: hooked {method_sig} -> XiaomiOSPowerMenu")
+            break
+
+    if edits:
+        gac_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return edits
+
+
+def patch_miui_systemui_smali(decompile_dir: Path, ui_pack_dir: Path = DEFAULT_UI_PACK_DIR) -> int:
+    """Patch decompiled MiuiSystemUI smali tree for Stock-ROM 3-Pill Extended Power Menu."""
     total = 0
     print("[INFO] [ExtendedPowerMenu] Patching MiuiSystemUI smali...")
 
-    # 1. Redirect GlobalActionsComponent.reboot(Z)V -> XiaomiOSPowerMenu.onReboot(IStatusBarService, Z)
+    # 1. Hook GlobalActionsComponent.handleShowGlobalActionsMenu() (+ handleShowOrHideGlobalActionsMenu() on HyperOS 4)
     gac = find_smali_file(decompile_dir, "com/android/systemui/globalactions/GlobalActionsComponent.smali")
     if gac:
-        text = gac.read_text(encoding="utf-8", errors="ignore")
-        if "XiaomiOSPowerMenu;->onReboot(" not in text:
-            new_text, cnt = re.subn(
-                r"invoke-interface\s+(\{[^}]+\}),\s*Lcom/android/internal/statusbar/IStatusBarService;->reboot\(Z\)V",
-                r"invoke-static \1, Lcom/android/systemui/globalactions/XiaomiOSPowerMenu;->onReboot(Lcom/android/internal/statusbar/IStatusBarService;Z)V",
-                text,
-            )
-            if cnt:
-                gac.write_text(new_text, encoding="utf-8")
-                print(f"[INFO]   ✓ GlobalActionsComponent.smali: hooked reboot(Z)V -> XiaomiOSPowerMenu.onReboot ({cnt})")
-                total += cnt
+        total += _inject_global_actions_menu_hook(gac)
+    else:
+        print("[WARN]   GlobalActionsComponent.smali not found in MiuiSystemUI")
 
-    # 2. Update ALL other IStatusBarService->reboot(Z)V callers (e.g. ShutdownInteractor$LocalReceiver, ShutDownPasswordUtils$LocalReceiver)
-    other_callers = find_smali_files_containing(decompile_dir, "Lcom/android/internal/statusbar/IStatusBarService;->reboot(Z)V")
-    for f in other_callers:
+    # 2. Update ALL IStatusBarService->reboot(Z)V callers across SystemUI
+    #    (GlobalActionsComponent, ShutdownInteractor$LocalReceiver, ShutDownPasswordUtils$LocalReceiver, etc.)
+    callers = find_smali_files_containing(decompile_dir, "Lcom/android/internal/statusbar/IStatusBarService;->reboot(Z)V")
+    for f in callers:
         text = f.read_text(encoding="utf-8", errors="ignore")
         new_text = text.replace(
             "Lcom/android/internal/statusbar/IStatusBarService;->reboot(Z)V",
@@ -632,21 +439,28 @@ def patch_miui_systemui_smali(decompile_dir: Path) -> int:
             print(f"[INFO]   ✓ {f.name}: synced IStatusBarService.reboot(Z)V -> reboot(I)V")
             total += 1
 
-    # 3. Inject XiaomiOSPowerMenu*.smali into a fresh smali_classes<N+1> directory (zero 65535 overflow risk)
+    # 3. Inject compiled XiaomiOSPowerMenu 3-Pill Glass UI smali pack into fresh smali_classes<N+1>
     if not find_smali_file(decompile_dir, "com/android/systemui/globalactions/XiaomiOSPowerMenu.smali"):
+        if not ui_pack_dir.is_dir():
+            raise FileNotFoundError(f"Extended Power Menu UI smali pack not found: {ui_pack_dir}")
+        smali_files = sorted(ui_pack_dir.rglob("*.smali"))
+        if not smali_files:
+            raise RuntimeError(f"No .smali files found in UI smali pack: {ui_pack_dir}")
+
         max_num = 1
         for entry in decompile_dir.iterdir():
             if entry.is_dir() and entry.name.startswith("smali_classes"):
                 suffix = entry.name[len("smali_classes"):]
                 if suffix.isdigit() and int(suffix) > max_num:
                     max_num = int(suffix)
-        target_dir = decompile_dir / f"smali_classes{max_num + 1}" / "com" / "android" / "systemui" / "globalactions"
-        target_dir.mkdir(parents=True, exist_ok=True)
-        (target_dir / "XiaomiOSPowerMenu.smali").write_text(POWER_MENU_SMALI, encoding="utf-8")
-        (target_dir / "XiaomiOSPowerMenu$ShowRunnable.smali").write_text(POWER_MENU_SHOW_RUNNABLE_SMALI, encoding="utf-8")
-        (target_dir / "XiaomiOSPowerMenu$ClickListener.smali").write_text(POWER_MENU_CLICK_LISTENER_SMALI, encoding="utf-8")
-        print(f"[INFO]   ✓ Injected XiaomiOSPowerMenu*.smali into smali_classes{max_num + 1}/")
-        total += 3
+        target_root = decompile_dir / f"smali_classes{max_num + 1}"
+        for src in smali_files:
+            rel = src.relative_to(ui_pack_dir)
+            dst = target_root / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+        print(f"[INFO]   ✓ Injected {len(smali_files)} XiaomiOSPowerMenu UI smali files into smali_classes{max_num + 1}/")
+        total += len(smali_files)
 
     print(f"[INFO] [ExtendedPowerMenu] MiuiSystemUI smali complete ({total} edit(s))")
     return total
@@ -667,7 +481,12 @@ def _write_aligned_stored(zout: zipfile.ZipFile, zinfo: zipfile.ZipInfo, data: b
     zout.writestr(new_info, data, compress_type=zipfile.ZIP_STORED)
 
 
-def patch_miui_systemui_apk(apk_in: Path, apk_out: Path, apktool_jar: Path) -> int:
+def patch_miui_systemui_apk(
+    apk_in: Path,
+    apk_out: Path,
+    apktool_jar: Path,
+    ui_pack_dir: Path = DEFAULT_UI_PACK_DIR,
+) -> int:
     """DEX-only surgical patching of stock MiuiSystemUI.apk (preserves resources.arsc & alignment)."""
     if not apk_in.is_file():
         raise FileNotFoundError(f"MiuiSystemUI.apk not found: {apk_in}")
@@ -697,7 +516,7 @@ def patch_miui_systemui_apk(apk_in: Path, apk_out: Path, apktool_jar: Path) -> i
             check=True,
         )
 
-        edits = patch_miui_systemui_smali(dec_dir)
+        edits = patch_miui_systemui_smali(dec_dir, ui_pack_dir=ui_pack_dir)
         if edits == 0:
             shutil.copy2(apk_in, apk_out)
             return 0
@@ -755,13 +574,14 @@ def main() -> int:
     parser.add_argument("--apk", type=Path, help="Input stock MiuiSystemUI.apk (for --target miui-systemui)")
     parser.add_argument("--out", type=Path, help="Output patched MiuiSystemUI.apk")
     parser.add_argument("--apktool", type=Path, help="Path to apktool.jar")
+    parser.add_argument("--ui-pack-dir", type=Path, default=DEFAULT_UI_PACK_DIR, help="Path to XiaomiOSPowerMenu smali pack")
     args = parser.parse_args()
 
     if args.target == "miui-systemui":
         if not args.apk or not args.out or not args.apktool:
             print("[ERROR] --apk, --out, and --apktool are required for --target miui-systemui", file=sys.stderr)
             return 1
-        patch_miui_systemui_apk(args.apk, args.out, args.apktool)
+        patch_miui_systemui_apk(args.apk, args.out, args.apktool, ui_pack_dir=args.ui_pack_dir)
         return 0
 
     if not args.dir or not args.dir.is_dir():
