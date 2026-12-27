@@ -1,0 +1,12 @@
+work/
+backup/
+build_module/
+kaorios_2064_out/
+kaorios_2064_payload/
+*.jar
+!tools/versions.lock
+*.zip
+*.log
+__pycache__/
+*.pyc
+.DS_Store

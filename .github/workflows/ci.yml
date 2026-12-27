@@ -1,0 +1,21 @@
+name: CI Verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Bash syntax
+        run: |
+          for f in patcher.sh scripts/core/*.sh templates/universal-module/*.sh; do
+            bash -n "$f"
+          done
+
+      - name: Run Python patcher unit tests
+        run: python3 -m unittest discover -s tests -v

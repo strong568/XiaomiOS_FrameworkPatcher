@@ -1,0 +1,225 @@
+#!/usr/bin/env bash
+# patcher.sh — XiaomiOS Universal Framework Patcher for MIUI / HyperOS Android 12–17+
+# Supports: Android 12 (API 31/32), 13 (API 33), 14 (API 34), 15 (API 35), 16 (API 36), 17 (API 37)
+
+set -euo pipefail
+
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export PROJECT_ROOT
+SCRIPTS_DIR="${PROJECT_ROOT}/scripts"
+
+source "${SCRIPTS_DIR}/core/logging.sh"
+source "${SCRIPTS_DIR}/core/tools.sh"
+source "${SCRIPTS_DIR}/core/jar_ops.sh"
+source "${SCRIPTS_DIR}/core/manifest.sh"
+source "${SCRIPTS_DIR}/core/module.sh"
+
+usage() {
+    cat <<EOF
+XiaomiOS Framework Patcher — Universal MIUI / HyperOS Android 12–17+
+
+Usage:
+  $0 --android <12..17> --device <codename> --version <rom_version> [OPTIONS]
+
+Required:
+  --android <12..17>              Android version (12, 13, 14, 15, 16, 17)
+  --device <name>                 Device codename or name (e.g. munch, houji)
+  --version <rom_ver>             ROM version string (e.g. OS2.0.100, V14.0.8)
+
+Optional Target Overrides:
+  --api <31..37>                  Explicit Android API level (auto-derived from --android if omitted)
+  --work-dir <dir>                Working directory containing input JARs (default: current directory)
+  --framework <path>              Path to framework.jar (default: <work-dir>/framework.jar)
+  --services <path>               Path to services.jar (default: <work-dir>/services.jar)
+  --miui-services <path>          Path to miui-services.jar (default: <work-dir>/miui-services.jar)
+  --miui-framework <path>         Path to miui-framework.jar (default: <work-dir>/miui-framework.jar)
+
+Feature Flags:
+  --disable-signature-verification  CorePatch / Signature Verification Bypass (framework + services + miui-services)
+  --kaorios-2064                    Kaorios Toolbox 2.0.6.4 (KeyMint/StrongBox + Native PIF + HMA + HideDev)
+  --kaorios-apk-variant <v>         Kaorios 2.0.6.4 APK: miuix (default), standard, or none
+  --kaorios-no-hide-app             Skip Kaorios HideApp / HMA hooks
+  --kaorios-no-hide-dev             Skip Kaorios HideDevOptions & Accessibility hooks
+  --kaorios-no-spoof-installer      Skip Kaorios SpoofInstalledSource hooks
+  --kaorios-remove-hooks            Pre-clean existing ROM/Kaorios hooks before patching
+  --kaorios-redivision              Enable DEX redivision on 65535-method overflow
+  --kaorios-backend <zip>           Override bundled classes.dex / libkaoripif.so from a custom backend ZIP
+  --fakegapps                       Standalone FakeGApps signature spoofing for microG (services.jar)
+  --cn-notification-fix             China MIUI/HyperOS notification & Greeze CN_MODEL fix (miui-services.jar)
+  --disable-secure-flag             Allow screenshots/recording in secure apps (services + miui-services)
+  --add-gboard                      Enable Gboard IME support on China ROMs (miui-services + miui-framework)
+  --no-module                       Only output patched JARs (skip Magisk/KSU module ZIP)
+EOF
+}
+
+default_api_for_android() {
+    case "$1" in
+        12) echo "31" ;;
+        13) echo "33" ;;
+        14) echo "34" ;;
+        15) echo "35" ;;
+        16) echo "36" ;;
+        17) echo "37" ;;
+        *)
+            err "Unsupported --android version: $1 (supported: 12, 13, 14, 15, 16, 17)"
+            return 1
+            ;;
+    esac
+}
+
+main() {
+    local android_ver=""
+    local api_level=""
+    local device_name=""
+    local version_name=""
+    local fw_jar="" sv_jar="" miui_sv_jar="" miui_fw_jar=""
+
+    local f_sig=0 f_kaorios_2064=0 f_cn_notif=0 f_secure=0 f_gboard=0 f_fakegapps=0
+    local build_module=1
+
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --android) shift; android_ver="${1:-}" ;;
+            --api) shift; api_level="${1:-}" ;;
+            --device) shift; device_name="${1:-}" ;;
+            --version) shift; version_name="${1:-}" ;;
+            --work-dir) shift; WORK_DIR="${1:-}" ;;
+            --framework) shift; fw_jar="${1:-}" ;;
+            --services) shift; sv_jar="${1:-}" ;;
+            --miui-services) shift; miui_sv_jar="${1:-}" ;;
+            --miui-framework) shift; miui_fw_jar="${1:-}" ;;
+            --disable-signature-verification) f_sig=1 ;;
+            --kaorios-2064|--kaorios-toolbox-2064) f_kaorios_2064=1 ;;
+            --kaorios-apk-variant) shift; export KAORIOS_APK_VARIANT="${1:-miuix}" ;;
+            --kaorios-no-hide-app) export KAORIOS_HIDE_APP=0 ;;
+            --kaorios-no-hide-dev) export KAORIOS_HIDE_DEV=0 ;;
+            --kaorios-no-spoof-installer) export KAORIOS_SPOOF_INSTALLER=0 ;;
+            --kaorios-remove-hooks) export KAORIOS_REMOVE_HOOKS=1 ;;
+            --kaorios-redivision) export KAORIOS_REDIVISION=1 ;;
+            --kaorios-backend) shift; export KAORIOS_BACKEND_ZIP="${1:-}" ;;
+            --fakegapps) f_fakegapps=1; export KAORIOS_FAKEGAPPS=1 ;;
+            --cn-notification-fix) f_cn_notif=1 ;;
+            --disable-secure-flag) f_secure=1 ;;
+            --add-gboard) f_gboard=1 ;;
+            --no-module) build_module=0 ;;
+            -h|--help) usage; exit 0 ;;
+            *) err "Unknown option: $1"; usage; exit 1 ;;
+        esac
+        shift
+    done
+
+    if [ -z "$android_ver" ] || [ -z "$device_name" ] || [ -z "$version_name" ]; then
+        err "--android, --device, and --version are required."
+        usage
+        exit 1
+    fi
+
+    if [ -z "$api_level" ]; then
+        api_level=$(default_api_for_android "$android_ver")
+    fi
+
+    if [ $f_sig -eq 0 ] && [ $f_kaorios_2064 -eq 0 ] && [ $f_cn_notif -eq 0 ] && [ $f_secure -eq 0 ] && [ $f_gboard -eq 0 ] && [ $f_fakegapps -eq 0 ]; then
+        err "No features selected. Pass at least one feature flag (e.g. --disable-signature-verification, --kaorios-2064)."
+        exit 1
+    fi
+
+    init_env
+    ensure_tools || exit 1
+
+    # Stage explicit JAR paths into WORK_DIR if passed outside WORK_DIR
+    [ -n "$fw_jar" ] && [ "$(realpath "$fw_jar")" != "$(realpath -m "$WORK_DIR/framework.jar")" ] && cp "$fw_jar" "$WORK_DIR/framework.jar"
+    [ -n "$sv_jar" ] && [ "$(realpath "$sv_jar")" != "$(realpath -m "$WORK_DIR/services.jar")" ] && cp "$sv_jar" "$WORK_DIR/services.jar"
+    [ -n "$miui_sv_jar" ] && [ "$(realpath "$miui_sv_jar")" != "$(realpath -m "$WORK_DIR/miui-services.jar")" ] && cp "$miui_sv_jar" "$WORK_DIR/miui-services.jar"
+    [ -n "$miui_fw_jar" ] && [ "$(realpath "$miui_fw_jar")" != "$(realpath -m "$WORK_DIR/miui-framework.jar")" ] && cp "$miui_fw_jar" "$WORK_DIR/miui-framework.jar"
+
+    local features_csv=""
+    [ $f_sig -eq 1 ] && features_csv="${features_csv:+$features_csv,}disable_signature_verification"
+    [ $f_kaorios_2064 -eq 1 ] && features_csv="${features_csv:+$features_csv,}kaorios_toolbox_2064"
+    [ $f_cn_notif -eq 1 ] && features_csv="${features_csv:+$features_csv,}cn_notification_fix"
+    [ $f_secure -eq 1 ] && features_csv="${features_csv:+$features_csv,}disable_secure_flag"
+    [ $f_gboard -eq 1 ] && features_csv="${features_csv:+$features_csv,}add_gboard"
+    [ $f_fakegapps -eq 1 ] && features_csv="${features_csv:+$features_csv,}fakegapps"
+
+    log "===================================================="
+    log "XiaomiOS Framework Patcher (MIUI/HyperOS Android ${android_ver} / API ${api_level})"
+    log "Device: ${device_name} | ROM: ${version_name}"
+    log "Features: ${features_csv}"
+    log "===================================================="
+
+    # Determine whether apktool pass is required
+    local need_apktool=0
+    [ $f_sig -eq 1 ] || [ $f_cn_notif -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ] && need_apktool=1
+    if [ $need_apktool -eq 1 ]; then
+        ensure_apktool || exit 1
+    fi
+
+    # 1. framework.jar (apktool pass for Signature Bypass)
+    if [ $f_sig -eq 1 ] && [ -f "$WORK_DIR/framework.jar" ]; then
+        local fw_dir
+        fw_dir=$(decompile_jar "$WORK_DIR/framework.jar")
+        [ "$android_ver" = "15" ] && python3 "${SCRIPTS_DIR}/patches/invoke_custom_a15.py" --dir "$fw_dir"
+        python3 "${SCRIPTS_DIR}/patches/signature_bypass.py" --target framework --dir "$fw_dir" --api "$api_level"
+        recompile_jar "$WORK_DIR/framework.jar" >/dev/null
+        rm -rf "$fw_dir"
+    fi
+
+    # 2. services.jar (apktool pass for Signature Bypass / Disable Secure Flag)
+    if { [ $f_sig -eq 1 ] || [ $f_secure -eq 1 ]; } && [ -f "$WORK_DIR/services.jar" ]; then
+        local sv_dir
+        sv_dir=$(decompile_jar "$WORK_DIR/services.jar")
+        [ "$android_ver" = "15" ] && python3 "${SCRIPTS_DIR}/patches/invoke_custom_a15.py" --dir "$sv_dir"
+        [ $f_sig -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/signature_bypass.py" --target services --dir "$sv_dir" --api "$api_level"
+        [ $f_secure -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/disable_secure_flag.py" --target services --dir "$sv_dir"
+        recompile_jar "$WORK_DIR/services.jar" >/dev/null
+        rm -rf "$sv_dir"
+    fi
+
+    # 3. miui-services.jar (Signature Bypass / CN Notification Fix / Secure Flag / Gboard)
+    if { [ $f_sig -eq 1 ] || [ $f_cn_notif -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ]; } && [ -f "$WORK_DIR/miui-services.jar" ]; then
+        local ms_dir
+        ms_dir=$(decompile_jar "$WORK_DIR/miui-services.jar")
+        [ "$android_ver" = "15" ] && python3 "${SCRIPTS_DIR}/patches/invoke_custom_a15.py" --dir "$ms_dir"
+        [ $f_sig -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/signature_bypass.py" --target miui-services --dir "$ms_dir" --api "$api_level"
+        [ $f_cn_notif -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/cn_notification_fix.py" --dir "$ms_dir"
+        [ $f_secure -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/disable_secure_flag.py" --target miui-services --dir "$ms_dir"
+        [ $f_gboard -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/add_gboard.py" --target miui-services --dir "$ms_dir"
+        recompile_jar "$WORK_DIR/miui-services.jar" >/dev/null
+        rm -rf "$ms_dir"
+    fi
+
+    # 4. miui-framework.jar (Gboard)
+    if [ $f_gboard -eq 1 ] && [ -f "$WORK_DIR/miui-framework.jar" ]; then
+        local mf_dir
+        mf_dir=$(decompile_jar "$WORK_DIR/miui-framework.jar")
+        [ "$android_ver" = "15" ] && python3 "${SCRIPTS_DIR}/patches/invoke_custom_a15.py" --dir "$mf_dir"
+        python3 "${SCRIPTS_DIR}/patches/add_gboard.py" --target miui-framework --dir "$mf_dir"
+        recompile_jar "$WORK_DIR/miui-framework.jar" >/dev/null
+        rm -rf "$mf_dir"
+    fi
+
+    # 5. KaoriosToolbox 2.0.6.4 (or standalone FakeGApps) via hzzmonetvn/Kaorios-Patcher CLI
+    local kaorios_mode="none"
+    if [ $f_kaorios_2064 -eq 1 ]; then
+        [ $f_secure -eq 1 ] && export KAORIOS_DISABLE_SECURE_FLAG=1
+        source "${SCRIPTS_DIR}/core/kaorios_2064.sh"
+        (cd "$WORK_DIR" && apply_kaorios_2064_patches "$api_level") || exit 1
+        kaorios_mode="2.0.6.4"
+    elif [ $f_fakegapps -eq 1 ]; then
+        source "${SCRIPTS_DIR}/core/kaorios_2064.sh"
+        ensure_kaorios_patcher_cli || exit 1
+        local sv_in="${WORK_DIR}/services_patched.jar"
+        [ ! -f "$sv_in" ] && sv_in="${WORK_DIR}/services.jar"
+        [ -f "$sv_in" ] || { err "FakeGApps requires services.jar"; exit 1; }
+        java -jar "$KAORIOS_CLI_JAR" fakegapps --services "$sv_in" --out "${WORK_DIR}/services_patched.jar" --api "$api_level" || exit 1
+    fi
+
+    # 6. Build universal Magisk/KernelSU/SukiSU/APatch module ZIP
+    if [ $build_module -eq 1 ]; then
+        create_universal_module "$api_level" "$android_ver" "$device_name" "$version_name" "$kaorios_mode" \
+            "$features_csv" "${WORKFLOW_RUN_ID:-local}" "${WORKFLOW_URL:-}"
+    fi
+
+    log "✓ All patching tasks finished successfully!"
+}
+
+main "$@"

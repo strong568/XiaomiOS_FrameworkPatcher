@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# scripts/core/module.sh - Universal Magisk / KernelSU / SukiSU / APatch module packer (A12-A17+)
+
+create_universal_module() {
+    local api_level="$1"
+    local android_ver="$2"
+    local device_name="$3"
+    local version_name="$4"
+    local kaorios_mode="${5:-none}"
+    local features_csv="${6:-}"
+    local workflow_run_id="${7:-local}"
+    local workflow_url="${8:-}"
+
+    local tpl_dir="${PROJECT_ROOT}/templates/universal-module"
+    local build_dir="${WORK_DIR}/build_module"
+    rm -rf "$build_dir"
+    cp -r "$tpl_dir" "$build_dir" || {
+        err "Universal module template not found at $tpl_dir"
+        return 1
+    }
+
+    local safe_ver_code
+    safe_ver_code=$(date -u '+%Y%m%d')
+    local module_prop="$build_dir/module.prop"
+    cat > "$module_prop" <<EOF
+id=xiaomios_framework_patcher
+name=XiaomiOS Framework Patcher (A${android_ver})
+version=${version_name}
+versionCode=${safe_ver_code}
+author=strong568
+description=MIUI/HyperOS A${android_ver} (${device_name}) — ${features_csv}
+minMagisk=20400
+minApi=${api_level}
+maxApi=${api_level}
+requireReboot=true
+EOF
+
+    mkdir -p "$build_dir/system/framework" "$build_dir/system/system_ext/framework"
+    [ -f "${WORK_DIR}/framework_patched.jar" ] && cp "${WORK_DIR}/framework_patched.jar" "$build_dir/system/framework/framework.jar"
+    [ -f "${WORK_DIR}/services_patched.jar" ] && cp "${WORK_DIR}/services_patched.jar" "$build_dir/system/framework/services.jar"
+    [ -f "${WORK_DIR}/miui-services_patched.jar" ] && cp "${WORK_DIR}/miui-services_patched.jar" "$build_dir/system/system_ext/framework/miui-services.jar"
+    [ -f "${WORK_DIR}/miui-framework_patched.jar" ] && cp "${WORK_DIR}/miui-framework_patched.jar" "$build_dir/system/system_ext/framework/miui-framework.jar"
+
+    # Remove empty framework directories so we don't mount empty dirs
+    rmdir "$build_dir/system/system_ext/framework" "$build_dir/system/system_ext" 2>/dev/null || true
+    rmdir "$build_dir/system/framework" 2>/dev/null || true
+
+    # KaoriosToolbox 2.0.6.4 integration
+    if [ "$kaorios_mode" = "2.0.6.4" ]; then
+        local k2_payload="${WORK_DIR}/kaorios_2064_payload"
+        if [ -d "$k2_payload" ]; then
+            log "Packaging KaoriosToolbox 2.0.6.4 components (4-ABI libkaoripif.so + sepolicy + permissions)..."
+            if [ -f "$k2_payload/system/lib64/libkaoripif.so" ]; then
+                mkdir -p "$build_dir/system/lib64"
+                cp "$k2_payload/system/lib64/libkaoripif.so" "$build_dir/system/lib64/libkaoripif.so"
+            fi
+            if [ -f "$k2_payload/system/lib/libkaoripif.so" ]; then
+                mkdir -p "$build_dir/system/lib"
+                cp "$k2_payload/system/lib/libkaoripif.so" "$build_dir/system/lib/libkaoripif.so"
+            fi
+            [ -d "$k2_payload/kaoripif" ] && cp -r "$k2_payload/kaoripif" "$build_dir/kaoripif"
+
+            local k2_tpl="$k2_payload/module-template"
+            [ -f "$k2_tpl/sepolicy.rule" ] && cp "$k2_tpl/sepolicy.rule" "$build_dir/sepolicy.rule"
+            if [ -f "$k2_tpl/system/etc/permissions/com.kousei.kaorios.xml" ]; then
+                mkdir -p "$build_dir/system/etc/permissions"
+                cp "$k2_tpl/system/etc/permissions/com.kousei.kaorios.xml" "$build_dir/system/etc/permissions/com.kousei.kaorios.xml"
+            fi
+            [ -f "$k2_tpl/action.sh" ] && cp "$k2_tpl/action.sh" "$build_dir/action.sh"
+            [ -f "$k2_tpl/post-fs-data.sh" ] && cp "$k2_tpl/post-fs-data.sh" "$build_dir/post-fs-data.sh"
+            if [ -f "$k2_tpl/service.sh" ]; then
+                cp "$k2_tpl/service.sh" "$build_dir/service.sh"
+                cat >> "$build_dir/service.sh" <<'EOF'
+
+if [ -f "${MODDIR:-${0%/*}}/system/priv-app/KaoriosToolbox/KaoriosToolbox.apk" ]; then
+    pm install -r "${MODDIR:-${0%/*}}/system/priv-app/KaoriosToolbox/KaoriosToolbox.apk" >/dev/null 2>&1 || true
+fi
+EOF
+            fi
+            if [ -f "$k2_payload/KaoriosToolbox.apk" ]; then
+                mkdir -p "$build_dir/system/priv-app/KaoriosToolbox"
+                cp "$k2_payload/KaoriosToolbox.apk" "$build_dir/system/priv-app/KaoriosToolbox/KaoriosToolbox.apk"
+                log "  • Bundled KaoriosToolbox 2.0.6.4 APK"
+            fi
+        fi
+    fi
+
+    chmod +x "$build_dir/customize.sh" "$build_dir/service.sh" "$build_dir/post-fs-data.sh" "$build_dir/action.sh" 2>/dev/null || true
+
+    generate_manifest "$device_name" "$version_name" "$android_ver" "$api_level" "$features_csv" "$workflow_run_id" "$workflow_url"
+    if [ -f "${WORK_DIR}/build-manifest.json" ]; then
+        mkdir -p "$build_dir/META-INF"
+        cp "${WORK_DIR}/build-manifest.json" "$build_dir/META-INF/build-manifest.json"
+    fi
+
+    local safe_dev safe_ver zip_name
+    safe_dev=$(printf "%s" "$device_name" | sed 's/[^a-zA-Z0-9._-]/_/g')
+    safe_ver=$(printf "%s" "$version_name" | sed 's/[^a-zA-Z0-9._-]/-/g')
+    zip_name="${WORK_DIR}/XiaomiOS-FrameworkPatcher-A${android_ver}-${safe_dev}-${safe_ver}.zip"
+    rm -f "$zip_name"
+
+    (cd "$build_dir" && zip -r -q "$zip_name" .) || {
+        err "Failed to pack module ZIP: $zip_name"
+        return 1
+    }
+
+    update_manifest_with_zip_checksum "$zip_name"
+    log "✓ Created module: $(basename "$zip_name")"
+    echo "$zip_name"
+}

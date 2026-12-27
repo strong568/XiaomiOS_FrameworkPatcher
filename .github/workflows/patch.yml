@@ -1,0 +1,214 @@
+name: XiaomiOS Universal Framework Patcher (MIUI / HyperOS A12+)
+
+on:
+  workflow_dispatch:
+    inputs:
+      android_version:
+        description: 'Android version (MIUI 13/14 = A12/A13, HyperOS 1/2/3/4 = A14/A15/A16/A17)'
+        required: true
+        default: '16'
+        type: choice
+        options:
+          - '12'
+          - '13'
+          - '14'
+          - '15'
+          - '16'
+          - '17'
+      device_codename:
+        description: 'Device codename (e.g. munch, houji, nuwa)'
+        required: true
+        type: string
+      rom_version:
+        description: 'ROM / Firmware version (e.g. OS2.0.100, OS3.0.1, V14.0.8)'
+        required: true
+        type: string
+      framework_url:
+        description: 'Direct/GDrive URL to framework.jar (required for Signature Bypass or Kaorios 2.0.6.4)'
+        required: false
+        type: string
+      services_url:
+        description: 'Direct/GDrive URL to services.jar (required for Signature Bypass, Kaorios 2.0.6.4, Secure Flag, or FakeGApps)'
+        required: false
+        type: string
+      miui_services_url:
+        description: 'Direct/GDrive URL to miui-services.jar (optional; for MIUI/HyperOS Signature Bypass, CN Notif Fix, Secure Flag, Gboard)'
+        required: false
+        type: string
+      miui_framework_url:
+        description: 'Direct/GDrive URL to miui-framework.jar (required only for Add Gboard)'
+        required: false
+        type: string
+      disable_signature_verification:
+        description: 'Signature Verification Bypass (CorePatch)'
+        required: false
+        default: true
+        type: boolean
+      kaorios_2064:
+        description: 'Kaorios Toolbox 2.0.6.4 (Play Integrity + KeyMint/StrongBox + 4-ABI libkaoripif.so + HMA/HideDev)'
+        required: false
+        default: true
+        type: boolean
+      kaorios_apk_variant:
+        description: 'Kaorios Toolbox 2.0.6.4 APK variant bundled in module'
+        required: false
+        default: 'miuix'
+        type: choice
+        options:
+          - 'miuix'
+          - 'standard'
+          - 'none'
+      cn_notification_fix:
+        description: 'China MIUI / HyperOS Notification & Greeze CN_MODEL Fix'
+        required: false
+        default: false
+        type: boolean
+      disable_secure_flag:
+        description: 'Disable Secure Flag (allow screenshots/screen recording)'
+        required: false
+        default: false
+        type: boolean
+      add_gboard:
+        description: 'Add Gboard IME Support (China ROM)'
+        required: false
+        default: false
+        type: boolean
+      fakegapps:
+        description: 'Standalone FakeGApps signature spoofing (only for microG)'
+        required: false
+        default: false
+        type: boolean
+      kaorios_redivision:
+        description: 'Enable DEX redivision (enable if framework.jar hits 65535 method ceiling)'
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  patch:
+    name: Patch MIUI/HyperOS A${{ inputs.android_version }} (${{ inputs.device_codename }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zip unzip curl wget python3 python3-pip
+          pip3 install --break-system-packages gdown || pip3 install gdown
+
+      - name: Cache tools (apktool & Kaorios-Patcher CLI)
+        uses: actions/cache@v4
+        with:
+          path: |
+            tools/apktool.jar
+            tools/kaorios-patcher-all.jar
+            ~/.gradle/caches
+          key: xiaomios-tools-2.0.6.4-${{ runner.os }}-${{ hashFiles('tools/versions.lock') }}
+
+      - name: Download input JARs
+        env:
+          FW_URL: ${{ inputs.framework_url }}
+          SV_URL: ${{ inputs.services_url }}
+          MS_URL: ${{ inputs.miui_services_url }}
+          MF_URL: ${{ inputs.miui_framework_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p work
+
+          download_file() {
+            local url="$1"
+            local out="$2"
+            echo "Downloading $out..."
+            if echo "$url" | grep -q "drive.google.com"; then
+              local fid
+              fid=$(echo "$url" | sed -n 's|.*/d/\([^/?]*\).*|\1|p')
+              if [ -n "$fid" ]; then
+                gdown -O "$out" "$fid"
+              else
+                gdown -O "$out" "$url"
+              fi
+            else
+              curl -fsSL -L -o "$out" "$url"
+            fi
+            local sz
+            sz=$(stat -c %s "$out")
+            echo "✓ Downloaded $out (${sz} bytes)"
+            if [ "$sz" -lt 100000 ]; then
+              echo "❌ Error: $out looks too small (${sz} bytes). Check URL."
+              exit 1
+            fi
+          }
+
+          [ -n "$FW_URL" ] && download_file "$FW_URL" "work/framework.jar"
+          [ -n "$SV_URL" ] && download_file "$SV_URL" "work/services.jar"
+          [ -n "$MS_URL" ] && download_file "$MS_URL" "work/miui-services.jar"
+          [ -n "$MF_URL" ] && download_file "$MF_URL" "work/miui-framework.jar"
+
+      - name: Run XiaomiOS Universal Framework Patcher
+        run: |
+          set -euo pipefail
+          chmod +x patcher.sh scripts/core/*.sh
+          ARGS=(
+            --android "${{ inputs.android_version }}"
+            --device "${{ inputs.device_codename }}"
+            --version "${{ inputs.rom_version }}"
+            --work-dir "$PWD/work"
+            --kaorios-apk-variant "${{ inputs.kaorios_apk_variant }}"
+          )
+          [ "${{ inputs.disable_signature_verification }}" = "true" ] && ARGS+=(--disable-signature-verification)
+          [ "${{ inputs.kaorios_2064 }}" = "true" ] && ARGS+=(--kaorios-2064)
+          [ "${{ inputs.cn_notification_fix }}" = "true" ] && ARGS+=(--cn-notification-fix)
+          [ "${{ inputs.disable_secure_flag }}" = "true" ] && ARGS+=(--disable-secure-flag)
+          [ "${{ inputs.add_gboard }}" = "true" ] && ARGS+=(--add-gboard)
+          [ "${{ inputs.fakegapps }}" = "true" ] && ARGS+=(--fakegapps)
+          [ "${{ inputs.kaorios_redivision }}" = "true" ] && ARGS+=(--kaorios-redivision)
+
+          export WORKFLOW_RUN_ID="${{ github.run_id }}"
+          export WORKFLOW_URL="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+
+          ./patcher.sh "${ARGS[@]}" | tee work/build.log
+
+      - name: Upload Module ZIP & Patched JARs
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaomios-patch-a${{ inputs.android_version }}-${{ inputs.device_codename }}-${{ github.run_id }}
+          path: |
+            work/XiaomiOS-FrameworkPatcher-*.zip
+            work/*_patched.jar
+            work/build-manifest.json
+            work/build.log
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: build-a${{ inputs.android_version }}-${{ github.run_id }}
+          name: "Android ${{ inputs.android_version }} | ${{ inputs.device_codename }} | ${{ inputs.rom_version }}"
+          files: |
+            work/XiaomiOS-FrameworkPatcher-*.zip
+            work/build-manifest.json
+          body: |
+            **XiaomiOS Framework Patcher (MIUI / HyperOS A12+)**
+            - **Android:** ${{ inputs.android_version }}
+            - **Device:** `${{ inputs.device_codename }}`
+            - **ROM Version:** `${{ inputs.rom_version }}`
+            - **Signature Bypass:** ${{ inputs.disable_signature_verification }}
+            - **Kaorios Toolbox 2.0.6.4:** ${{ inputs.kaorios_2064 }} (APK: `${{ inputs.kaorios_apk_variant }}`)
+            - **CN Notification Fix:** ${{ inputs.cn_notification_fix }}
+            - **Disable Secure Flag:** ${{ inputs.disable_secure_flag }}
+            - **Add Gboard:** ${{ inputs.add_gboard }}
+            - **FakeGApps (microG):** ${{ inputs.fakegapps }}
+            - **Workflow:** https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
