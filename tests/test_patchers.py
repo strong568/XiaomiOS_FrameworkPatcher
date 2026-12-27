@@ -17,6 +17,7 @@ import add_gboard
 import cn_notification_fix
 import disable_secure_flag
 import invoke_custom_a15
+import kaorios_109
 import signature_bypass
 
 
@@ -288,6 +289,110 @@ class TestXiaomiOSPatchers(unittest.TestCase):
             self.assertIn("Restored 1 stock res/*.mime.types", res.stdout)
             with zipfile.ZipFile(patched, "r") as zf:
                 self.assertEqual(zf.read("res/debian.mime.types"), b"text/plain txt\n")
+
+    def test_kaorios_109_all_hooks_relocation_and_idempotency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fw_root = Path(tmp) / "fw"
+            (fw_root / "smali_classes3").mkdir(parents=True)
+
+            # 1. ApplicationPackageManager in smali/ (should relocate to smali_classes3/)
+            apm = fw_root / "smali" / "android" / "app" / "ApplicationPackageManager.smali"
+            apm.parent.mkdir(parents=True)
+            apm.write_text(
+                """.class public Landroid/app/ApplicationPackageManager;
+.method public hasSystemFeature(Ljava/lang/String;I)Z
+    .locals 1
+    const/4 v0, 0x0
+    return v0
+.end method
+""",
+                encoding="utf-8",
+            )
+            apm_inner = fw_root / "smali" / "android" / "app" / "ApplicationPackageManager$1.smali"
+            apm_inner.write_text(".class Landroid/app/ApplicationPackageManager$1;\n", encoding="utf-8")
+
+            # 2. Instrumentation (both newApplication overloads)
+            inst = fw_root / "smali" / "android" / "app" / "Instrumentation.smali"
+            inst.write_text(
+                """.class public Landroid/app/Instrumentation;
+.method public static newApplication(Ljava/lang/Class;Landroid/content/Context;)Landroid/app/Application;
+    .locals 1
+    const/4 v0, 0x0
+    return-object v0
+.end method
+.method public newApplication(Ljava/lang/ClassLoader;Ljava/lang/String;Landroid/content/Context;)Landroid/app/Application;
+    .locals 1
+    const/4 v0, 0x0
+    return-object v0
+.end method
+""",
+                encoding="utf-8",
+            )
+
+            # 3. KeyStore2 with non-v0 return register (v4) to test register-agnosticism
+            ks2 = fw_root / "smali_classes2" / "android" / "security" / "KeyStore2.smali"
+            ks2.parent.mkdir(parents=True)
+            ks2.write_text(
+                """.class public Landroid/security/KeyStore2;
+.method public getKeyEntry(Landroid/system/keystore2/KeyDescriptor;)Landroid/system/keystore2/KeyEntryResponse;
+    .locals 5
+    const/4 v4, 0x0
+    return-object v4
+.end method
+""",
+                encoding="utf-8",
+            )
+
+            # 4. AndroidKeyStoreSpi with arbitrary registers (v6, v7, v8)
+            spi = fw_root / "smali_classes2" / "android" / "security" / "keystore2" / "AndroidKeyStoreSpi.smali"
+            spi.parent.mkdir(parents=True)
+            spi.write_text(
+                """.class public Landroid/security/keystore2/AndroidKeyStoreSpi;
+.method public engineGetCertificateChain(Ljava/lang/String;)[Ljava/security/cert/Certificate;
+    .locals 9
+    const/4 v8, 0x0
+    aput-object v6, v7, v8
+    return-object v7
+.end method
+""",
+                encoding="utf-8",
+            )
+
+            utils_dir = ROOT / "kaorios_toolbox" / "utils" / "kaorios"
+            edits = kaorios_109.patch_framework(fw_root, utils_dir)
+            # 1 (APM) + 2 (Instrumentation overloads) + 1 (KeyStore2) + 2 (AndroidKeyStoreSpi) = 6
+            self.assertEqual(edits, 6)
+
+            # Utility classes injected into highest smali_classesN (smali_classes3)
+            self.assertTrue((fw_root / "smali_classes3" / "com" / "android" / "internal" / "util" / "kaorios" / "KaoriPropsUtils.smali").is_file())
+
+            # ApplicationPackageManager & inner class relocated to smali_classes3
+            relocated_apm = fw_root / "smali_classes3" / "android" / "app" / "ApplicationPackageManager.smali"
+            self.assertTrue(relocated_apm.is_file())
+            self.assertTrue((fw_root / "smali_classes3" / "android" / "app" / "ApplicationPackageManager$1.smali").is_file())
+            self.assertFalse(apm.exists())
+            apm_text = relocated_apm.read_text()
+            self.assertIn(".locals 2", apm_text)
+            self.assertIn("KaoriFeatureOverrides;->getOverride", apm_text)
+
+            # Instrumentation both overloads patched with p1 and p3
+            inst_text = inst.read_text()
+            self.assertIn("invoke-static {p1}, Lcom/android/internal/util/kaorios/KaoriPropsUtils;->KaoriProps(Landroid/content/Context;)V", inst_text)
+            self.assertIn("invoke-static {p3}, Lcom/android/internal/util/kaorios/KaoriPropsUtils;->KaoriProps(Landroid/content/Context;)V", inst_text)
+
+            # KeyStore2 register-agnostic v4
+            ks2_text = ks2.read_text()
+            self.assertIn("invoke-static {v4}, Lcom/android/internal/util/kaorios/KaoriKeyboxHooks;->KaoriGetKeyEntry", ks2_text)
+            self.assertIn("move-result-object v4", ks2_text)
+
+            # AndroidKeyStoreSpi both hooks with v7
+            spi_text = spi.read_text()
+            self.assertIn("KaoriPropsUtils;->KaoriGetCertificateChain()V", spi_text)
+            self.assertIn("invoke-static {v7}, Lcom/android/internal/util/kaorios/KaoriKeyboxHooks;->KaoriGetCertificateChain", spi_text)
+            self.assertIn("move-result-object v7", spi_text)
+
+            # Idempotency check
+            self.assertEqual(kaorios_109.patch_framework(fw_root, utils_dir), 0)
 
 
 if __name__ == "__main__":

@@ -84,6 +84,29 @@ EOF
                 log "  • Bundled KaoriosToolbox 2.0.6.4 APK"
             fi
         fi
+    elif [ "$kaorios_mode" = "1.0.9" ]; then
+        local k1_dir="${PROJECT_ROOT}/kaorios_toolbox"
+        if [ -d "$k1_dir" ]; then
+            log "Packaging KaoriosToolbox 1.0.9 (Legacy) components (APK + native libs + privapp permissions + system.prop)..."
+            if [ -f "$k1_dir/KaoriosToolbox.apk" ]; then
+                mkdir -p "$build_dir/system/priv-app/KaoriosToolbox/lib"
+                cp "$k1_dir/KaoriosToolbox.apk" "$build_dir/system/priv-app/KaoriosToolbox/KaoriosToolbox.apk"
+                unzip -qo "$k1_dir/KaoriosToolbox.apk" "lib/*" -d "$build_dir/system/priv-app/KaoriosToolbox/" 2>/dev/null || true
+                log "  • Bundled KaoriosToolbox 1.0.9 APK & extracted native libs"
+            fi
+            if [ -f "$k1_dir/privapp_whitelist_com.kousei.kaorios.xml" ]; then
+                mkdir -p "$build_dir/system/etc/permissions"
+                cp "$k1_dir/privapp_whitelist_com.kousei.kaorios.xml" "$build_dir/system/etc/permissions/privapp_whitelist_com.kousei.kaorios.xml"
+            fi
+            {
+                echo ""
+                echo "# Kaorios Toolbox 1.0.9 (Legacy)"
+                echo "persist.sys.kaorios=kousei"
+                echo "ro.control_privapp_permissions="
+            } >> "$build_dir/system.prop"
+        else
+            warn "Kaorios Toolbox 1.0.9 assets directory not found at $k1_dir"
+        fi
     fi
 
     # China ROM Notification & FCM runtime layer (+ KernelSU/APatch/Magisk WebUI when surgical FCM applied)

@@ -37,7 +37,9 @@ Optional Target Overrides:
 
 Feature Flags:
   --disable-signature-verification  CorePatch / Signature Verification Bypass (framework + services + miui-services)
-  --kaorios-2064                    Kaorios Toolbox 2.0.6.4 (KeyMint/StrongBox + Native PIF + HMA + HideDev)
+  --kaorios <none|1.0.9|2.0.6.4>    Select Kaorios Toolbox version: 2.0.6.4 (latest) or 1.0.9 (legacy) or none
+  --kaorios-109                     Shorthand for --kaorios 1.0.9 (Legacy Smali hooks + bundled 1.0.9 APK)
+  --kaorios-2064                    Shorthand for --kaorios 2.0.6.4 (KeyMint/StrongBox + Native PIF + HMA + HideDev)
   --kaorios-apk-variant <v>         Kaorios 2.0.6.4 APK: miuix (default), standard, or none
   --kaorios-no-hide-app             Skip Kaorios HideApp / HMA hooks
   --kaorios-no-hide-dev             Skip Kaorios HideDevOptions & Accessibility hooks
@@ -78,7 +80,7 @@ main() {
     local version_name=""
     local fw_jar="" sv_jar="" miui_sv_jar="" miui_fw_jar=""
 
-    local f_sig=0 f_kaorios_2064=0 f_cn_notif=0 f_no_cn_notif=0 f_secure=0 f_gboard=0 f_fakegapps=0
+    local f_sig=0 f_kaorios_109=0 f_kaorios_2064=0 f_cn_notif=0 f_no_cn_notif=0 f_secure=0 f_gboard=0 f_fakegapps=0
     local cn_notif_mode="fcm_surgical"
     local build_module=1
 
@@ -95,6 +97,16 @@ main() {
             --miui-services) shift; miui_sv_jar="${1:-}" ;;
             --miui-framework) shift; miui_fw_jar="${1:-}" ;;
             --disable-signature-verification) f_sig=1 ;;
+            --kaorios|--kaorios-version)
+                shift
+                case "${1:-none}" in
+                    none|off|"") f_kaorios_109=0; f_kaorios_2064=0 ;;
+                    1.0.9|legacy) f_kaorios_109=1; f_kaorios_2064=0 ;;
+                    2.0.6.4|latest) f_kaorios_2064=1; f_kaorios_109=0 ;;
+                    *) err "Unsupported --kaorios version: ${1:-} (use none, 1.0.9, or 2.0.6.4)"; exit 1 ;;
+                esac
+                ;;
+            --kaorios-109|--kaorios-toolbox-109) f_kaorios_109=1 ;;
             --kaorios-2064|--kaorios-toolbox-2064) f_kaorios_2064=1 ;;
             --kaorios-apk-variant) shift; export KAORIOS_APK_VARIANT="${1:-miuix}" ;;
             --kaorios-no-hide-app) export KAORIOS_HIDE_APP=0 ;;
@@ -122,6 +134,11 @@ main() {
         exit 1
     fi
 
+    if [ $f_kaorios_109 -eq 1 ] && [ $f_kaorios_2064 -eq 1 ]; then
+        err "Cannot enable both Kaorios Toolbox 1.0.9 and 2.0.6.4 simultaneously. Pick one via --kaorios 1.0.9 or --kaorios 2.0.6.4."
+        exit 1
+    fi
+
     # Auto-enable CN Notification & FCM Fix when input ROM region is CN (unless explicitly opted out)
     rom_region=$(printf "%s" "$rom_region" | tr '[:upper:]' '[:lower:]')
     if [ "$rom_region" = "cn" ] || [ "$rom_region" = "china" ]; then
@@ -138,8 +155,8 @@ main() {
         api_level=$(default_api_for_android "$android_ver")
     fi
 
-    if [ $f_sig -eq 0 ] && [ $f_kaorios_2064 -eq 0 ] && [ $f_cn_notif -eq 0 ] && [ $f_secure -eq 0 ] && [ $f_gboard -eq 0 ] && [ $f_fakegapps -eq 0 ]; then
-        err "No features selected. Pass at least one feature flag (e.g. --disable-signature-verification, --kaorios-2064, --rom-region cn)."
+    if [ $f_sig -eq 0 ] && [ $f_kaorios_109 -eq 0 ] && [ $f_kaorios_2064 -eq 0 ] && [ $f_cn_notif -eq 0 ] && [ $f_secure -eq 0 ] && [ $f_gboard -eq 0 ] && [ $f_fakegapps -eq 0 ]; then
+        err "No features selected. Pass at least one feature flag (e.g. --disable-signature-verification, --kaorios 2.0.6.4, --kaorios 1.0.9, --rom-region cn)."
         exit 1
     fi
 
@@ -152,8 +169,14 @@ main() {
     [ -n "$miui_sv_jar" ] && [ "$(realpath "$miui_sv_jar")" != "$(realpath -m "$WORK_DIR/miui-services.jar")" ] && cp "$miui_sv_jar" "$WORK_DIR/miui-services.jar"
     [ -n "$miui_fw_jar" ] && [ "$(realpath "$miui_fw_jar")" != "$(realpath -m "$WORK_DIR/miui-framework.jar")" ] && cp "$miui_fw_jar" "$WORK_DIR/miui-framework.jar"
 
+    if [ $f_kaorios_109 -eq 1 ] && [ ! -f "$WORK_DIR/framework.jar" ]; then
+        err "Kaorios Toolbox 1.0.9 requires framework.jar in $WORK_DIR"
+        exit 1
+    fi
+
     local features_csv=""
     [ $f_sig -eq 1 ] && features_csv="${features_csv:+$features_csv,}disable_signature_verification"
+    [ $f_kaorios_109 -eq 1 ] && features_csv="${features_csv:+$features_csv,}kaorios_toolbox_109"
     [ $f_kaorios_2064 -eq 1 ] && features_csv="${features_csv:+$features_csv,}kaorios_toolbox_2064"
     [ $f_cn_notif -eq 1 ] && features_csv="${features_csv:+$features_csv,}cn_notification_fix_${cn_notif_mode}"
     [ $f_secure -eq 1 ] && features_csv="${features_csv:+$features_csv,}disable_secure_flag"
@@ -172,19 +195,20 @@ main() {
     if [ $f_cn_notif -eq 1 ] && [ "$cn_notif_mode" = "fcm_surgical" ] && [ -f "$WORK_DIR/services.jar" ] && [ -f "$WORK_DIR/miui-services.jar" ]; then
         defer_cn_smali=1
     fi
-    if [ $f_sig -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ] || { [ $f_cn_notif -eq 1 ] && [ $defer_cn_smali -eq 0 ]; }; then
+    if [ $f_sig -eq 1 ] || [ $f_kaorios_109 -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ] || { [ $f_cn_notif -eq 1 ] && [ $defer_cn_smali -eq 0 ]; }; then
         need_apktool=1
     fi
     if [ $need_apktool -eq 1 ]; then
         ensure_apktool || exit 1
     fi
 
-    # 1. framework.jar (apktool pass for Signature Bypass)
-    if [ $f_sig -eq 1 ] && [ -f "$WORK_DIR/framework.jar" ]; then
+    # 1. framework.jar (apktool pass for Signature Bypass and/or Kaorios Toolbox 1.0.9 Legacy)
+    if { [ $f_sig -eq 1 ] || [ $f_kaorios_109 -eq 1 ]; } && [ -f "$WORK_DIR/framework.jar" ]; then
         local fw_dir
         fw_dir=$(decompile_jar "$WORK_DIR/framework.jar")
         [ "$android_ver" = "15" ] && python3 "${SCRIPTS_DIR}/patches/invoke_custom_a15.py" --dir "$fw_dir"
-        python3 "${SCRIPTS_DIR}/patches/signature_bypass.py" --target framework --dir "$fw_dir" --api "$api_level"
+        [ $f_sig -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/signature_bypass.py" --target framework --dir "$fw_dir" --api "$api_level"
+        [ $f_kaorios_109 -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/kaorios_109.py" --dir "$fw_dir" --utils-dir "${PROJECT_ROOT}/kaorios_toolbox/utils/kaorios"
         recompile_jar "$WORK_DIR/framework.jar" >/dev/null
         rm -rf "$fw_dir"
     fi
@@ -245,8 +269,11 @@ main() {
         fi
     fi
 
-    # 6. KaoriosToolbox 2.0.6.4 (or standalone FakeGApps) via hzzmonetvn/Kaorios-Patcher CLI
+    # 6. KaoriosToolbox 2.0.6.4 (or 1.0.9 mode tracking + standalone FakeGApps)
     local kaorios_mode="none"
+    if [ $f_kaorios_109 -eq 1 ]; then
+        kaorios_mode="1.0.9"
+    fi
     if [ $f_kaorios_2064 -eq 1 ]; then
         [ $f_secure -eq 1 ] && export KAORIOS_DISABLE_SECURE_FLAG=1
         source "${SCRIPTS_DIR}/core/kaorios_2064.sh"

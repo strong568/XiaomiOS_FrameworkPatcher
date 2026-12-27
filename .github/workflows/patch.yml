@@ -32,7 +32,7 @@ on:
         required: true
         type: string
       framework_url:
-        description: 'Direct/GDrive URL to framework.jar (required for Signature Bypass or Kaorios 2.0.6.4)'
+        description: 'Direct/GDrive URL to framework.jar (required for Signature Bypass, Kaorios 2.0.6.4, or Kaorios 1.0.9)'
         required: false
         type: string
       services_url:
@@ -52,13 +52,17 @@ on:
         required: false
         default: true
         type: boolean
-      kaorios_2064:
-        description: 'Kaorios Toolbox 2.0.6.4 (Play Integrity + KeyMint/StrongBox + 4-ABI libkaoripif.so + HMA/HideDev)'
+      kaorios_version:
+        description: 'Kaorios Toolbox version: 2.0.6.4 (latest, KeyMint/StrongBox + 4-ABI PIF + HMA), 1.0.9 (legacy Smali hooks), or none'
         required: false
-        default: true
-        type: boolean
+        default: '2.0.6.4'
+        type: choice
+        options:
+          - '2.0.6.4'
+          - '1.0.9'
+          - 'none'
       kaorios_apk_variant:
-        description: 'Kaorios Toolbox 2.0.6.4 APK variant bundled in module'
+        description: 'Kaorios Toolbox 2.0.6.4 APK variant (ignored for 1.0.9 or none)'
         required: false
         default: 'miuix'
         type: choice
@@ -91,7 +95,7 @@ on:
         default: false
         type: boolean
       kaorios_redivision:
-        description: 'Enable DEX redivision (enable if framework.jar hits 65535 method ceiling)'
+        description: 'Enable DEX redivision for Kaorios 2.0.6.4 (if framework.jar hits 65535 method ceiling)'
         required: false
         default: false
         type: boolean
@@ -179,11 +183,11 @@ jobs:
             --device "${{ inputs.device_codename }}"
             --version "${{ inputs.rom_version }}"
             --work-dir "$PWD/work"
+            --kaorios "${{ inputs.kaorios_version }}"
             --kaorios-apk-variant "${{ inputs.kaorios_apk_variant }}"
             --cn-notification-mode "${{ inputs.cn_notification_mode }}"
           )
           [ "${{ inputs.disable_signature_verification }}" = "true" ] && ARGS+=(--disable-signature-verification)
-          [ "${{ inputs.kaorios_2064 }}" = "true" ] && ARGS+=(--kaorios-2064)
           [ "${{ inputs.disable_secure_flag }}" = "true" ] && ARGS+=(--disable-secure-flag)
           [ "${{ inputs.add_gboard }}" = "true" ] && ARGS+=(--add-gboard)
           [ "${{ inputs.fakegapps }}" = "true" ] && ARGS+=(--fakegapps)
@@ -222,7 +226,7 @@ jobs:
             - **Device:** `${{ inputs.device_codename }}`
             - **ROM Version:** `${{ inputs.rom_version }}`
             - **Signature Bypass:** ${{ inputs.disable_signature_verification }}
-            - **Kaorios Toolbox 2.0.6.4:** ${{ inputs.kaorios_2064 }} (APK: `${{ inputs.kaorios_apk_variant }}`)
+            - **Kaorios Toolbox:** `${{ inputs.kaorios_version }}` (APK variant for 2.0.6.4: `${{ inputs.kaorios_apk_variant }}`)
             - **CN Notification / FCM Mode:** `${{ inputs.cn_notification_mode }}` (auto-enabled when `rom_region=cn`)
             - **Disable Secure Flag:** ${{ inputs.disable_secure_flag }}
             - **Add Gboard:** ${{ inputs.add_gboard }}
