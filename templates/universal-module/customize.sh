@@ -18,8 +18,9 @@ ui_print "========================================="
 ui_print "  XiaomiOS Framework Patcher (MIUI/HyperOS A12+)"
 ui_print "========================================="
 
-# Guard: reject empty/corrupted framework JARs before mounting
+# Guard: reject empty/corrupted framework JARs or patched SystemUI APKs before mounting
 JAR_COUNT=0
+APK_COUNT=0
 for dir in "$MODPATH/system/framework" "$MODPATH/system/system_ext/framework"; do
   [ -d "$dir" ] || continue
   for jar in "$dir"/*.jar; do
@@ -32,10 +33,48 @@ for dir in "$MODPATH/system/framework" "$MODPATH/system/system_ext/framework"; d
   done
 done
 
-if [ "$JAR_COUNT" -eq 0 ]; then
-  fail_install "❌ ERROR: No patched framework JARs found in module."
+for apk in \
+  "$MODPATH/system/system_ext/priv-app/MiuiSystemUI/MiuiSystemUI.apk" \
+  "$MODPATH/system/system_ext/priv-app/MiuiSystemUIPlugin/MiuiSystemUIPlugin.apk"; do
+  [ -f "$apk" ] || continue
+  sz=$(stat -c %s "$apk" 2>/dev/null || wc -c < "$apk" 2>/dev/null || echo 0)
+  if [ -z "$sz" ] || [ "$sz" -eq 0 ]; then
+    fail_install "❌ ERROR: $(basename "$apk") is 0 bytes! Aborting to prevent bootloop."
+  fi
+  APK_COUNT=$((APK_COUNT + 1))
+done
+
+if [ "$JAR_COUNT" -eq 0 ] && [ "$APK_COUNT" -eq 0 ]; then
+  fail_install "❌ ERROR: No patched framework JARs or SystemUI APKs found in module."
 fi
-ui_print "✓ Verified $JAR_COUNT patched framework JAR(s)"
+ui_print "✓ Verified $JAR_COUNT patched JAR(s) and $APK_COUNT patched SystemUI APK(s)"
+
+# Auto-match real MiuiSystemUIPlugin partition & directory casing on target device
+PLUGIN_SRC="$MODPATH/system/system_ext/priv-app/MiuiSystemUIPlugin/MiuiSystemUIPlugin.apk"
+if [ -f "$PLUGIN_SRC" ]; then
+  for _cand in \
+    /system_ext/priv-app/MiuiSystemUIPlugin/MiuiSystemUIPlugin.apk \
+    /system_ext/priv-app/MIUISystemUIPlugin/MIUISystemUIPlugin.apk \
+    /system_ext/app/MiuiSystemUIPlugin/MiuiSystemUIPlugin.apk \
+    /system_ext/app/MIUISystemUIPlugin/MIUISystemUIPlugin.apk \
+    /product/priv-app/MiuiSystemUIPlugin/MiuiSystemUIPlugin.apk \
+    /product/priv-app/MIUISystemUIPlugin/MIUISystemUIPlugin.apk \
+    /product/app/MiuiSystemUIPlugin/MiuiSystemUIPlugin.apk \
+    /system/priv-app/MiuiSystemUIPlugin/MiuiSystemUIPlugin.apk \
+    /system/priv-app/MIUISystemUIPlugin/MIUISystemUIPlugin.apk; do
+    if [ -f "$_cand" ]; then
+      _rel="${_cand#/system}"
+      _dst="$MODPATH/system${_rel}"
+      if [ "$_dst" != "$PLUGIN_SRC" ]; then
+        mkdir -p "$(dirname "$_dst")"
+        mv -f "$PLUGIN_SRC" "$_dst"
+        rmdir "$MODPATH/system/system_ext/priv-app/MiuiSystemUIPlugin" 2>/dev/null || true
+      fi
+      ui_print "✓ Matched MiuiSystemUIPlugin mount path: $_cand"
+      break
+    fi
+  done
+fi
 
 # 4-ABI libkaoripif.so selection (arm64, arm, x86_64, x86)
 TARGET_ARCH="${ARCH:-}"
@@ -88,7 +127,10 @@ for _dir in \
   "$MODPATH/system/lib" \
   "$MODPATH/system/etc/permissions" \
   "$MODPATH/system/priv-app" \
-  "$MODPATH/system/system_ext/priv-app"; do
+  "$MODPATH/system/system_ext/priv-app" \
+  "$MODPATH/system/system_ext/app" \
+  "$MODPATH/system/product/priv-app" \
+  "$MODPATH/system/product/app"; do
   if [ -d "$_dir" ]; then
     set_perm_recursive "$_dir" 0 0 0755 0644
     chcon -R u:object_r:system_file:s0 "$_dir" 2>/dev/null || true

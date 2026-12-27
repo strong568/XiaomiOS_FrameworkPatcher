@@ -35,6 +35,7 @@ Optional Target Overrides:
   --miui-services <path>          Path to miui-services.jar (default: <work-dir>/miui-services.jar)
   --miui-framework <path>         Path to miui-framework.jar (default: <work-dir>/miui-framework.jar)
   --miui-systemui <path>          Path to stock MiuiSystemUI.apk (optional, for Stock-ROM Extended Power Menu)
+  --miui-systemui-plugin <path>   Path to stock MiuiSystemUIPlugin.apk (optional, for Control Center header / full mod)
 
 Feature Flags:
   --disable-signature-verification  CorePatch / Signature Verification Bypass (framework + services + miui-services)
@@ -54,12 +55,13 @@ Feature Flags:
   --cn-notification-mode <mode>     fcm_surgical (default: biplobsd v1.5 + WebUI + Smali fallback) or standard
   --fix-theme-reset                 Fix Xiaomi MIUI/HyperOS Theme & Font Auto-Reset (miui-framework + miui-services)
   --extended-power-menu             Extended Power Menu reboot(I)V (framework + services + optional stock MiuiSystemUI.apk)
+  --systemui-plugin-mode <mode>     MiuiSystemUIPlugin.apk mod: none (default), header_bar (Clock+Weather+↻/⏻/⚙), or full_mod (header_bar + native 3-Pill Power Menu)
   --allow-all-rotations             Enable 360°/180° screen rotation via Settings.System allow_all_rotations (framework + services)
   --auto-brightness-min             Configure minimum auto-brightness floor via auto_brightnes_min_value (services + auto SettingsHelper)
   --add-settings-helper             Inject SettingsHelper & CustomUpdater library into framework.jar
   --disable-secure-flag             Allow screenshots/recording in secure apps (services + miui-services)
   --add-gboard                      Enable Gboard & Enhanced Keyboard support (miui-services + miui-framework)
-  --no-module                       Only output patched JARs (skip Magisk/KSU module ZIP)
+  --no-module                       Only output patched JARs/APKs (skip Magisk/KSU module ZIP)
 EOF
 }
 
@@ -118,11 +120,12 @@ main() {
     local rom_region="global"
     local device_name=""
     local version_name=""
-    local fw_jar="" sv_jar="" miui_sv_jar="" miui_fw_jar="" sysui_apk=""
+    local fw_jar="" sv_jar="" miui_sv_jar="" miui_fw_jar="" sysui_apk="" plugin_apk=""
 
     local f_sig=0 f_kaorios_109=0 f_kaorios_2064=0 f_cn_notif=0 f_no_cn_notif=0
     local f_theme_reset=0 f_epm=0 f_rotations=0 f_abm=0 f_settings_helper=0 f_secure=0 f_gboard=0 f_fakegapps=0
     local cn_notif_mode="fcm_surgical"
+    local plugin_mode="none"
     local build_module=1
 
     while [ $# -gt 0 ]; do
@@ -138,6 +141,7 @@ main() {
             --miui-services) shift; miui_sv_jar="${1:-}" ;;
             --miui-framework) shift; miui_fw_jar="${1:-}" ;;
             --miui-systemui) shift; sysui_apk="${1:-}" ;;
+            --miui-systemui-plugin) shift; plugin_apk="${1:-}" ;;
             --disable-signature-verification) f_sig=1 ;;
             --kaorios|--kaorios-version)
                 shift
@@ -163,6 +167,15 @@ main() {
             --cn-notification-mode) shift; cn_notif_mode="${1:-fcm_surgical}" ;;
             --fix-theme-reset|--theme-reset-fix|--disable-theme-reset) f_theme_reset=1 ;;
             --extended-power-menu) f_epm=1 ;;
+            --systemui-plugin-mode)
+                shift
+                case "${1:-none}" in
+                    none|off|"") plugin_mode="none" ;;
+                    header_bar|buttons_3|3buttons) plugin_mode="header_bar" ;;
+                    full_mod|full) plugin_mode="full_mod" ;;
+                    *) err "Unsupported --systemui-plugin-mode: ${1:-} (use none, header_bar, or full_mod)"; exit 1 ;;
+                esac
+                ;;
             --allow-all-rotations) f_rotations=1 ;;
             --auto-brightness-min|--automatic-brightness-min) f_abm=1; f_settings_helper=1 ;;
             --add-settings-helper|--settings-helper) f_settings_helper=1 ;;
@@ -198,8 +211,8 @@ main() {
         f_cn_notif=0
     fi
 
-    if [ $f_sig -eq 0 ] && [ $f_kaorios_109 -eq 0 ] && [ $f_kaorios_2064 -eq 0 ] && [ $f_cn_notif -eq 0 ] && [ $f_theme_reset -eq 0 ] && [ $f_epm -eq 0 ] && [ $f_rotations -eq 0 ] && [ $f_abm -eq 0 ] && [ $f_settings_helper -eq 0 ] && [ $f_secure -eq 0 ] && [ $f_gboard -eq 0 ] && [ $f_fakegapps -eq 0 ]; then
-        err "No features selected. Pass at least one feature flag (e.g. --disable-signature-verification, --kaorios 2.0.6.4, --kaorios 1.0.9, --fix-theme-reset, --rom-region cn)."
+    if [ $f_sig -eq 0 ] && [ $f_kaorios_109 -eq 0 ] && [ $f_kaorios_2064 -eq 0 ] && [ $f_cn_notif -eq 0 ] && [ $f_theme_reset -eq 0 ] && [ $f_epm -eq 0 ] && [ "$plugin_mode" = "none" ] && [ $f_rotations -eq 0 ] && [ $f_abm -eq 0 ] && [ $f_settings_helper -eq 0 ] && [ $f_secure -eq 0 ] && [ $f_gboard -eq 0 ] && [ $f_fakegapps -eq 0 ]; then
+        err "No features selected. Pass at least one feature flag (e.g. --disable-signature-verification, --kaorios 2.0.6.4, --kaorios 1.0.9, --fix-theme-reset, --systemui-plugin-mode header_bar, --rom-region cn)."
         exit 1
     fi
 
@@ -212,6 +225,7 @@ main() {
     [ -n "$miui_sv_jar" ] && [ "$(realpath "$miui_sv_jar")" != "$(realpath -m "$WORK_DIR/miui-services.jar")" ] && cp "$miui_sv_jar" "$WORK_DIR/miui-services.jar"
     [ -n "$miui_fw_jar" ] && [ "$(realpath "$miui_fw_jar")" != "$(realpath -m "$WORK_DIR/miui-framework.jar")" ] && cp "$miui_fw_jar" "$WORK_DIR/miui-framework.jar"
     [ -n "$sysui_apk" ] && [ "$(realpath "$sysui_apk")" != "$(realpath -m "$WORK_DIR/MiuiSystemUI.apk")" ] && cp "$sysui_apk" "$WORK_DIR/MiuiSystemUI.apk"
+    [ -n "$plugin_apk" ] && [ "$(realpath "$plugin_apk")" != "$(realpath -m "$WORK_DIR/MiuiSystemUIPlugin.apk")" ] && cp "$plugin_apk" "$WORK_DIR/MiuiSystemUIPlugin.apk"
 
     # Auto-detect Android version & API level from input JAR DEX markers when --android auto
     if [ "$android_ver" = "auto" ]; then
@@ -240,6 +254,11 @@ main() {
         exit 1
     fi
 
+    if [ "$plugin_mode" != "none" ] && [ ! -f "$WORK_DIR/MiuiSystemUIPlugin.apk" ]; then
+        err "--systemui-plugin-mode ${plugin_mode} requires MiuiSystemUIPlugin.apk in $WORK_DIR (pass --miui-systemui-plugin or miui_systemui_plugin_url)"
+        exit 1
+    fi
+
     if [ $f_abm -eq 1 ] && { [ ! -f "$WORK_DIR/framework.jar" ] || [ ! -f "$WORK_DIR/services.jar" ]; }; then
         err "Auto Brightness Min requires BOTH framework.jar (for SettingsHelper) and services.jar in $WORK_DIR"
         exit 1
@@ -252,6 +271,7 @@ main() {
     [ $f_cn_notif -eq 1 ] && features_csv="${features_csv:+$features_csv,}cn_notification_fix_${cn_notif_mode}"
     [ $f_theme_reset -eq 1 ] && features_csv="${features_csv:+$features_csv,}fix_theme_reset"
     [ $f_epm -eq 1 ] && features_csv="${features_csv:+$features_csv,}extended_power_menu"
+    [ "$plugin_mode" != "none" ] && features_csv="${features_csv:+$features_csv,}systemui_plugin_${plugin_mode}"
     [ $f_rotations -eq 1 ] && features_csv="${features_csv:+$features_csv,}allow_all_rotations"
     [ $f_abm -eq 1 ] && features_csv="${features_csv:+$features_csv,}auto_brightness_min"
     [ $f_settings_helper -eq 1 ] && features_csv="${features_csv:+$features_csv,}settings_helper"
@@ -271,7 +291,7 @@ main() {
     if [ $f_cn_notif -eq 1 ] && [ "$cn_notif_mode" = "fcm_surgical" ] && [ -f "$WORK_DIR/services.jar" ] && [ -f "$WORK_DIR/miui-services.jar" ]; then
         defer_cn_smali=1
     fi
-    if [ $f_sig -eq 1 ] || [ $f_kaorios_109 -eq 1 ] || [ $f_theme_reset -eq 1 ] || [ $f_epm -eq 1 ] || [ $f_rotations -eq 1 ] || [ $f_abm -eq 1 ] || [ $f_settings_helper -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ] || { [ $f_cn_notif -eq 1 ] && [ $defer_cn_smali -eq 0 ]; }; then
+    if [ $f_sig -eq 1 ] || [ $f_kaorios_109 -eq 1 ] || [ $f_theme_reset -eq 1 ] || [ $f_epm -eq 1 ] || [ "$plugin_mode" != "none" ] || [ $f_rotations -eq 1 ] || [ $f_abm -eq 1 ] || [ $f_settings_helper -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ] || { [ $f_cn_notif -eq 1 ] && [ $defer_cn_smali -eq 0 ]; }; then
         need_apktool=1
     fi
     if [ $need_apktool -eq 1 ]; then
@@ -308,10 +328,25 @@ main() {
 
     # 2b. Optional stock MiuiSystemUI.apk DEX-only patch for Extended Power Menu (works without LSPosed!)
     if [ $f_epm -eq 1 ] && [ -f "$WORK_DIR/MiuiSystemUI.apk" ]; then
+        local sysui_extra_args=()
+        if [ "$plugin_mode" = "full_mod" ]; then
+            # Keep MiuiSystemUIPlugin's native 3-pill MiuiGlobalActionsDialog active; only sync reboot(Z)->reboot(I)
+            sysui_extra_args+=(--sync-reboot-only)
+        fi
         python3 "${SCRIPTS_DIR}/patches/extended_power_menu.py" \
             --target miui-systemui \
             --apk "$WORK_DIR/MiuiSystemUI.apk" \
             --out "$WORK_DIR/MiuiSystemUI_patched.apk" \
+            --apktool "${TOOLS_DIR}/apktool.jar" \
+            "${sysui_extra_args[@]}"
+    fi
+
+    # 2c. Optional MiuiSystemUIPlugin.apk patcher (header_bar: Clock+Weather+3 buttons, or full_mod: full native 3-pill mod)
+    if [ "$plugin_mode" != "none" ] && [ -f "$WORK_DIR/MiuiSystemUIPlugin.apk" ]; then
+        python3 "${SCRIPTS_DIR}/patches/systemui_plugin_mod.py" \
+            --mode "$plugin_mode" \
+            --apk "$WORK_DIR/MiuiSystemUIPlugin.apk" \
+            --out "$WORK_DIR/MiuiSystemUIPlugin_patched.apk" \
             --apktool "${TOOLS_DIR}/apktool.jar"
     fi
 

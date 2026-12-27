@@ -46,6 +46,11 @@ EOF
         cp "${WORK_DIR}/MiuiSystemUI_patched.apk" "$build_dir/system/system_ext/priv-app/MiuiSystemUI/MiuiSystemUI.apk"
         log "  • Bundled patched MiuiSystemUI.apk (Stock-ROM Extended Power Menu)"
     fi
+    if [ -f "${WORK_DIR}/MiuiSystemUIPlugin_patched.apk" ]; then
+        mkdir -p "$build_dir/system/system_ext/priv-app/MiuiSystemUIPlugin"
+        cp "${WORK_DIR}/MiuiSystemUIPlugin_patched.apk" "$build_dir/system/system_ext/priv-app/MiuiSystemUIPlugin/MiuiSystemUIPlugin.apk"
+        log "  • Bundled patched MiuiSystemUIPlugin.apk (Control Center Header / Extended Power Menu)"
+    fi
 
     # Remove empty framework directories so we don't mount empty dirs
     rmdir "$build_dir/system/system_ext/framework" 2>/dev/null || true

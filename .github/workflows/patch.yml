@@ -49,7 +49,11 @@ on:
         required: false
         type: string
       miui_systemui_url:
-        description: 'Optional Direct/GDrive URL to stock MiuiSystemUI.apk (enables Stock-ROM Extended Power Menu without LSPosed when extended_power_menu=true)'
+        description: 'Optional Direct/GDrive URL to stock MiuiSystemUI.apk (enables Stock-ROM 3-Pill Extended Power Menu without LSPosed when extended_power_menu=true)'
+        required: false
+        type: string
+      miui_systemui_plugin_url:
+        description: 'Optional Direct/GDrive URL to stock MiuiSystemUIPlugin.apk (for Control Center Clock+Weather+3 buttons or Full Mod)'
         required: false
         type: string
       disable_signature_verification:
@@ -90,10 +94,19 @@ on:
         default: true
         type: boolean
       extended_power_menu:
-        description: 'Extended Power Menu reboot(I)V (Reboot/Recovery/Fastboot/FastbootD/Safe Mode — provide miui_systemui_url for Stock ROMs, or use with modded MiuiSystemUI)'
+        description: 'Extended Power Menu reboot(I)V (Reboot/Recovery/Fastboot/FastbootD/Safe Mode — provide miui_systemui_url or systemui_plugin_mode=full_mod)'
         required: false
         default: false
         type: boolean
+      systemui_plugin_mode:
+        description: 'MiuiSystemUIPlugin.apk mod: none, header_bar (Clock + Weather + ↻/⏻/⚙ buttons), or full_mod (header_bar + native 3-Pill Xiaomi Power Menu)'
+        required: false
+        default: 'none'
+        type: choice
+        options:
+          - 'none'
+          - 'header_bar'
+          - 'full_mod'
       allow_all_rotations:
         description: 'Allow All Rotations (360°/180° rotation via Settings.System allow_all_rotations)'
         required: false
@@ -164,13 +177,14 @@ jobs:
             ~/.gradle/caches
           key: xiaomios-tools-2.0.6.4-fcm1.5-${{ runner.os }}-${{ hashFiles('tools/versions.lock') }}
 
-      - name: Download input JARs & optional MiuiSystemUI.apk
+      - name: Download input JARs & optional SystemUI APKs
         env:
           FW_URL: ${{ inputs.framework_url }}
           SV_URL: ${{ inputs.services_url }}
           MS_URL: ${{ inputs.miui_services_url }}
           MF_URL: ${{ inputs.miui_framework_url }}
           SYSUI_URL: ${{ inputs.miui_systemui_url }}
+          PLUGIN_URL: ${{ inputs.miui_systemui_plugin_url }}
         run: |
           set -euo pipefail
           mkdir -p work
@@ -204,6 +218,7 @@ jobs:
           [ -n "$MS_URL" ] && download_file "$MS_URL" "work/miui-services.jar"
           [ -n "$MF_URL" ] && download_file "$MF_URL" "work/miui-framework.jar"
           [ -n "$SYSUI_URL" ] && download_file "$SYSUI_URL" "work/MiuiSystemUI.apk"
+          [ -n "$PLUGIN_URL" ] && download_file "$PLUGIN_URL" "work/MiuiSystemUIPlugin.apk"
 
       - name: Run XiaomiOS Universal Framework Patcher
         run: |
@@ -218,6 +233,7 @@ jobs:
             --kaorios "${{ inputs.kaorios_version }}"
             --kaorios-apk-variant "${{ inputs.kaorios_apk_variant }}"
             --cn-notification-mode "${{ inputs.cn_notification_mode }}"
+            --systemui-plugin-mode "${{ inputs.systemui_plugin_mode }}"
           )
           [ "${{ inputs.disable_signature_verification }}" = "true" ] && ARGS+=(--disable-signature-verification)
           [ "${{ inputs.fix_theme_reset }}" = "true" ] && ARGS+=(--fix-theme-reset)
@@ -268,6 +284,7 @@ jobs:
             - **CN Notification / FCM Mode:** `${{ inputs.cn_notification_mode }}` (auto-enabled when `rom_region=cn`)
             - **Fix Theme & Font Auto-Reset:** ${{ inputs.fix_theme_reset }}
             - **Extended Power Menu:** ${{ inputs.extended_power_menu }}
+            - **MiuiSystemUIPlugin Mode:** `${{ inputs.systemui_plugin_mode }}`
             - **Allow All Rotations:** ${{ inputs.allow_all_rotations }}
             - **Auto Brightness Min:** ${{ inputs.auto_brightness_min }}
             - **SettingsHelper:** ${{ inputs.add_settings_helper }}

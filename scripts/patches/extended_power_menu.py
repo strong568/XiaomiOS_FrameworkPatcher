@@ -413,17 +413,22 @@ def _inject_global_actions_menu_hook(gac_path: Path) -> int:
     return edits
 
 
-def patch_miui_systemui_smali(decompile_dir: Path, ui_pack_dir: Path = DEFAULT_UI_PACK_DIR) -> int:
+def patch_miui_systemui_smali(
+    decompile_dir: Path,
+    ui_pack_dir: Path = DEFAULT_UI_PACK_DIR,
+    sync_reboot_only: bool = False,
+) -> int:
     """Patch decompiled MiuiSystemUI smali tree for Stock-ROM 3-Pill Extended Power Menu."""
     total = 0
-    print("[INFO] [ExtendedPowerMenu] Patching MiuiSystemUI smali...")
+    print(f"[INFO] [ExtendedPowerMenu] Patching MiuiSystemUI smali (sync_reboot_only={sync_reboot_only})...")
 
     # 1. Hook GlobalActionsComponent.handleShowGlobalActionsMenu() (+ handleShowOrHideGlobalActionsMenu() on HyperOS 4)
-    gac = find_smali_file(decompile_dir, "com/android/systemui/globalactions/GlobalActionsComponent.smali")
-    if gac:
-        total += _inject_global_actions_menu_hook(gac)
-    else:
-        print("[WARN]   GlobalActionsComponent.smali not found in MiuiSystemUI")
+    if not sync_reboot_only:
+        gac = find_smali_file(decompile_dir, "com/android/systemui/globalactions/GlobalActionsComponent.smali")
+        if gac:
+            total += _inject_global_actions_menu_hook(gac)
+        else:
+            print("[WARN]   GlobalActionsComponent.smali not found in MiuiSystemUI")
 
     # 2. Update ALL IStatusBarService->reboot(Z)V callers across SystemUI
     #    (GlobalActionsComponent, ShutdownInteractor$LocalReceiver, ShutDownPasswordUtils$LocalReceiver, etc.)
@@ -440,7 +445,7 @@ def patch_miui_systemui_smali(decompile_dir: Path, ui_pack_dir: Path = DEFAULT_U
             total += 1
 
     # 3. Inject compiled XiaomiOSPowerMenu 3-Pill Glass UI smali pack into fresh smali_classes<N+1>
-    if not find_smali_file(decompile_dir, "com/android/systemui/globalactions/XiaomiOSPowerMenu.smali"):
+    if not sync_reboot_only and not find_smali_file(decompile_dir, "com/android/systemui/globalactions/XiaomiOSPowerMenu.smali"):
         if not ui_pack_dir.is_dir():
             raise FileNotFoundError(f"Extended Power Menu UI smali pack not found: {ui_pack_dir}")
         smali_files = sorted(ui_pack_dir.rglob("*.smali"))
@@ -486,6 +491,7 @@ def patch_miui_systemui_apk(
     apk_out: Path,
     apktool_jar: Path,
     ui_pack_dir: Path = DEFAULT_UI_PACK_DIR,
+    sync_reboot_only: bool = False,
 ) -> int:
     """DEX-only surgical patching of stock MiuiSystemUI.apk (preserves resources.arsc & alignment)."""
     if not apk_in.is_file():
@@ -516,7 +522,7 @@ def patch_miui_systemui_apk(
             check=True,
         )
 
-        edits = patch_miui_systemui_smali(dec_dir, ui_pack_dir=ui_pack_dir)
+        edits = patch_miui_systemui_smali(dec_dir, ui_pack_dir=ui_pack_dir, sync_reboot_only=sync_reboot_only)
         if edits == 0:
             shutil.copy2(apk_in, apk_out)
             return 0
@@ -575,13 +581,20 @@ def main() -> int:
     parser.add_argument("--out", type=Path, help="Output patched MiuiSystemUI.apk")
     parser.add_argument("--apktool", type=Path, help="Path to apktool.jar")
     parser.add_argument("--ui-pack-dir", type=Path, default=DEFAULT_UI_PACK_DIR, help="Path to XiaomiOSPowerMenu smali pack")
+    parser.add_argument("--sync-reboot-only", action="store_true", help="Only sync reboot(Z)->reboot(I) without replacing Power Menu UI")
     args = parser.parse_args()
 
     if args.target == "miui-systemui":
         if not args.apk or not args.out or not args.apktool:
             print("[ERROR] --apk, --out, and --apktool are required for --target miui-systemui", file=sys.stderr)
             return 1
-        patch_miui_systemui_apk(args.apk, args.out, args.apktool, ui_pack_dir=args.ui_pack_dir)
+        patch_miui_systemui_apk(
+            args.apk,
+            args.out,
+            args.apktool,
+            ui_pack_dir=args.ui_pack_dir,
+            sync_reboot_only=args.sync_reboot_only,
+        )
         return 0
 
     if not args.dir or not args.dir.is_dir():
