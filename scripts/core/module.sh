@@ -41,9 +41,15 @@ EOF
     [ -f "${WORK_DIR}/services_patched.jar" ] && cp "${WORK_DIR}/services_patched.jar" "$build_dir/system/framework/services.jar"
     [ -f "${WORK_DIR}/miui-services_patched.jar" ] && cp "${WORK_DIR}/miui-services_patched.jar" "$build_dir/system/system_ext/framework/miui-services.jar"
     [ -f "${WORK_DIR}/miui-framework_patched.jar" ] && cp "${WORK_DIR}/miui-framework_patched.jar" "$build_dir/system/system_ext/framework/miui-framework.jar"
+    if [ -f "${WORK_DIR}/MiuiSystemUI_patched.apk" ]; then
+        mkdir -p "$build_dir/system/system_ext/priv-app/MiuiSystemUI"
+        cp "${WORK_DIR}/MiuiSystemUI_patched.apk" "$build_dir/system/system_ext/priv-app/MiuiSystemUI/MiuiSystemUI.apk"
+        log "  • Bundled patched MiuiSystemUI.apk (Stock-ROM Extended Power Menu)"
+    fi
 
     # Remove empty framework directories so we don't mount empty dirs
-    rmdir "$build_dir/system/system_ext/framework" "$build_dir/system/system_ext" 2>/dev/null || true
+    rmdir "$build_dir/system/system_ext/framework" 2>/dev/null || true
+    rmdir "$build_dir/system/system_ext" 2>/dev/null || true
     rmdir "$build_dir/system/framework" 2>/dev/null || true
 
     # KaoriosToolbox 2.0.6.4 integration

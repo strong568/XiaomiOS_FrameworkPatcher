@@ -87,7 +87,8 @@ for _dir in \
   "$MODPATH/system/lib64" \
   "$MODPATH/system/lib" \
   "$MODPATH/system/etc/permissions" \
-  "$MODPATH/system/priv-app"; do
+  "$MODPATH/system/priv-app" \
+  "$MODPATH/system/system_ext/priv-app"; do
   if [ -d "$_dir" ]; then
     set_perm_recursive "$_dir" 0 0 0755 0644
     chcon -R u:object_r:system_file:s0 "$_dir" 2>/dev/null || true

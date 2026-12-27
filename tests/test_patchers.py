@@ -14,12 +14,15 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts" / "patches"))
 
 import add_gboard
+import allow_all_rotations
+import auto_brightness_min
 import cn_notification_fix
 import disable_secure_flag
 import extended_power_menu
 import fix_theme_reset
 import invoke_custom_a15
 import kaorios_109
+import settings_helper
 import signature_bypass
 
 
@@ -613,6 +616,140 @@ class TestXiaomiOSPatchers(unittest.TestCase):
             self.assertIn("xiaomiosRebootRun(Ljava/lang/String;)V", task_file.read_text())
             # Idempotency
             self.assertEqual(extended_power_menu.patch_services(sv_root), 0)
+
+            # 3. Stock MiuiSystemUI.apk smali patcher (GlobalActionsComponent + ShutdownInteractor$LocalReceiver)
+            ui_root = Path(tmp) / "ui"
+            gac = ui_root / "smali_classes2" / "com" / "android" / "systemui" / "globalactions" / "GlobalActionsComponent.smali"
+            gac.parent.mkdir(parents=True)
+            gac.write_text(
+                """.class public final Lcom/android/systemui/globalactions/GlobalActionsComponent;
+.method public final reboot(Z)V
+    .locals 2
+    iget-object p0, p0, Lcom/android/systemui/globalactions/GlobalActionsComponent;->mBarService:Lcom/android/internal/statusbar/IStatusBarService;
+    invoke-interface {p0, p1}, Lcom/android/internal/statusbar/IStatusBarService;->reboot(Z)V
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+            lr = ui_root / "smali_classes3" / "com" / "miui" / "systemui" / "globalactions" / "ShutdownInteractor$LocalReceiver.smali"
+            lr.parent.mkdir(parents=True)
+            lr.write_text(
+                """.class public final Lcom/miui/systemui/globalactions/ShutdownInteractor$LocalReceiver;
+.method public final onReceive(Landroid/content/Context;Landroid/content/Intent;)V
+    .locals 2
+    invoke-interface {p2, p0}, Lcom/android/internal/statusbar/IStatusBarService;->reboot(Z)V
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+            self.assertEqual(extended_power_menu.patch_miui_systemui_smali(ui_root), 5)
+            self.assertIn("XiaomiOSPowerMenu;->onReboot(", gac.read_text())
+            self.assertIn("IStatusBarService;->reboot(I)V", lr.read_text())
+            self.assertTrue((ui_root / "smali_classes4" / "com" / "android" / "systemui" / "globalactions" / "XiaomiOSPowerMenu.smali").is_file())
+            self.assertEqual(extended_power_menu.patch_miui_systemui_smali(ui_root), 0)
+
+    def test_allow_all_rotations_auto_brightness_min_and_settings_helper(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. SettingsHelper injection into fresh smali_classes<N+1> + idempotency
+            fw_root = Path(tmp) / "fw"
+            (fw_root / "smali_classes4").mkdir(parents=True)
+            rp = fw_root / "smali" / "com" / "android" / "internal" / "view" / "RotationPolicy.smali"
+            rp.parent.mkdir(parents=True)
+            rp.write_text(
+                """.class public final Lcom/android/internal/view/RotationPolicy;
+.method public static areAllRotationsAllowed(Landroid/content/Context;)Z
+    .locals 2
+    const v1, 0x1110022
+    const/4 v0, 0x0
+    return v0
+.end method
+""",
+                encoding="utf-8",
+            )
+            sh_pack = ROOT / "templates" / "smali-packs" / "SettingsHelper"
+            self.assertGreaterEqual(settings_helper.patch_framework(fw_root, sh_pack), 90)
+            self.assertTrue((fw_root / "smali_classes5" / "android" / "preference" / "SettingsHelper.smali").is_file())
+            self.assertEqual(settings_helper.patch_framework(fw_root, sh_pack), 0)
+
+            # 2. Allow All Rotations (framework + services) preserving ROM's own resId 0x1110022
+            self.assertEqual(allow_all_rotations.patch_framework(fw_root), 1)
+            rp_txt = rp.read_text()
+            self.assertIn("0x1110022", rp_txt)
+            self.assertIn('"allow_all_rotations"', rp_txt)
+            self.assertEqual(allow_all_rotations.patch_framework(fw_root), 0)
+
+            sv_root = Path(tmp) / "sv"
+            dr = sv_root / "smali_classes2" / "com" / "android" / "server" / "wm" / "DisplayRotation.smali"
+            dr.parent.mkdir(parents=True)
+            dr.write_text(
+                """.class public Lcom/android/server/wm/DisplayRotation;
+.method public resetAllowAllRotations()V
+    .locals 0
+    return-void
+.end method
+.method private readAllowAllRotations()V
+    .locals 3
+    invoke-virtual {v2}, Landroid/content/Context;->getResources()Landroid/content/res/Resources;
+    move-result-object v0
+    const v1, 0x1110022
+    invoke-virtual {v0, v1}, Landroid/content/res/Resources;->getBoolean(I)Z
+    move-result v0
+    iput v0, p0, Lcom/android/server/wm/DisplayRotation;->mAllowAllRotations:I
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+            obs = dr.parent / "DisplayRotation$SettingsObserver.smali"
+            obs.write_text(
+                """.class Lcom/android/server/wm/DisplayRotation$SettingsObserver;
+.method observe()V
+    .locals 4
+    invoke-virtual {v0, v1, v2, p0, v3}, Landroid/content/ContentResolver;->registerContentObserver(Landroid/net/Uri;ZLandroid/database/ContentObserver;I)V
+    return-void
+.end method
+.method public onChange(Z)V
+    .locals 0
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+            self.assertEqual(allow_all_rotations.patch_services(sv_root), 3)
+            self.assertIn("RotationPolicy;->areAllRotationsAllowed(Landroid/content/Context;)Z", dr.read_text())
+            self.assertIn('"allow_all_rotations"', obs.read_text())
+            self.assertIn("DisplayRotation;->resetAllowAllRotations()V", obs.read_text())
+            self.assertEqual(allow_all_rotations.patch_services(sv_root), 0)
+
+            # 3. Auto Brightness Min (API 36)
+            abc = sv_root / "smali_classes2" / "com" / "android" / "server" / "display" / "AutomaticBrightnessController.smali"
+            abc.parent.mkdir(parents=True)
+            abc.write_text(
+                """.class Lcom/android/server/display/AutomaticBrightnessController;
+.method constructor <init>(Landroid/content/Context;)V
+    .locals 2
+    invoke-direct {p0}, Ljava/lang/Object;-><init>()V
+    return-void
+.end method
+.method private clampScreenBrightness(F)F
+    .locals 3
+    iget-object v1, p0, Lcom/android/server/display/AutomaticBrightnessController;->mBrightnessRangeController:Lcom/android/server/display/BrightnessRangeController;
+    invoke-virtual {v1}, Lcom/android/server/display/BrightnessRangeController;->getCurrentBrightnessMin()F
+    move-result v1
+    return v1
+.end method
+""",
+                encoding="utf-8",
+            )
+            abm_pack = ROOT / "templates" / "smali-packs" / "automatic_brightness_min"
+            self.assertEqual(auto_brightness_min.patch_services(sv_root, 36, abm_pack), 6)
+            self.assertTrue((abc.parent / "AutoBrightnessMinRangeController.smali").is_file())
+            abc_txt = abc.read_text()
+            self.assertIn("invoke-direct/range {p0 .. p0}, Lcom/android/server/display/AutomaticBrightnessController;->createMinRangeController()V", abc_txt)
+            self.assertIn("iget v1, p0, Lcom/android/server/display/AutomaticBrightnessController;->mScreenBrightnessRangeMinimum:F", abc_txt)
+            self.assertEqual(auto_brightness_min.patch_services(sv_root, 36, abm_pack), 0)
 
 
 if __name__ == "__main__":

@@ -34,6 +34,7 @@ Optional Target Overrides:
   --services <path>               Path to services.jar (default: <work-dir>/services.jar)
   --miui-services <path>          Path to miui-services.jar (default: <work-dir>/miui-services.jar)
   --miui-framework <path>         Path to miui-framework.jar (default: <work-dir>/miui-framework.jar)
+  --miui-systemui <path>          Path to stock MiuiSystemUI.apk (optional, for Stock-ROM Extended Power Menu)
 
 Feature Flags:
   --disable-signature-verification  CorePatch / Signature Verification Bypass (framework + services + miui-services)
@@ -52,7 +53,10 @@ Feature Flags:
   --no-cn-notification-fix          Explicitly disable CN Notification Fix even when --rom-region cn
   --cn-notification-mode <mode>     fcm_surgical (default: biplobsd v1.5 + WebUI + Smali fallback) or standard
   --fix-theme-reset                 Fix Xiaomi MIUI/HyperOS Theme & Font Auto-Reset (miui-framework + miui-services)
-  --extended-power-menu             Extended Power Menu reboot(I)V (framework + services; requires modded MiuiSystemUI)
+  --extended-power-menu             Extended Power Menu reboot(I)V (framework + services + optional stock MiuiSystemUI.apk)
+  --allow-all-rotations             Enable 360°/180° screen rotation via Settings.System allow_all_rotations (framework + services)
+  --auto-brightness-min             Configure minimum auto-brightness floor via auto_brightnes_min_value (services + auto SettingsHelper)
+  --add-settings-helper             Inject SettingsHelper & CustomUpdater library into framework.jar
   --disable-secure-flag             Allow screenshots/recording in secure apps (services + miui-services)
   --add-gboard                      Enable Gboard & Enhanced Keyboard support (miui-services + miui-framework)
   --no-module                       Only output patched JARs (skip Magisk/KSU module ZIP)
@@ -114,9 +118,10 @@ main() {
     local rom_region="global"
     local device_name=""
     local version_name=""
-    local fw_jar="" sv_jar="" miui_sv_jar="" miui_fw_jar=""
+    local fw_jar="" sv_jar="" miui_sv_jar="" miui_fw_jar="" sysui_apk=""
 
-    local f_sig=0 f_kaorios_109=0 f_kaorios_2064=0 f_cn_notif=0 f_no_cn_notif=0 f_theme_reset=0 f_epm=0 f_secure=0 f_gboard=0 f_fakegapps=0
+    local f_sig=0 f_kaorios_109=0 f_kaorios_2064=0 f_cn_notif=0 f_no_cn_notif=0
+    local f_theme_reset=0 f_epm=0 f_rotations=0 f_abm=0 f_settings_helper=0 f_secure=0 f_gboard=0 f_fakegapps=0
     local cn_notif_mode="fcm_surgical"
     local build_module=1
 
@@ -132,6 +137,7 @@ main() {
             --services) shift; sv_jar="${1:-}" ;;
             --miui-services) shift; miui_sv_jar="${1:-}" ;;
             --miui-framework) shift; miui_fw_jar="${1:-}" ;;
+            --miui-systemui) shift; sysui_apk="${1:-}" ;;
             --disable-signature-verification) f_sig=1 ;;
             --kaorios|--kaorios-version)
                 shift
@@ -157,6 +163,9 @@ main() {
             --cn-notification-mode) shift; cn_notif_mode="${1:-fcm_surgical}" ;;
             --fix-theme-reset|--theme-reset-fix|--disable-theme-reset) f_theme_reset=1 ;;
             --extended-power-menu) f_epm=1 ;;
+            --allow-all-rotations) f_rotations=1 ;;
+            --auto-brightness-min|--automatic-brightness-min) f_abm=1; f_settings_helper=1 ;;
+            --add-settings-helper|--settings-helper) f_settings_helper=1 ;;
             --disable-secure-flag) f_secure=1 ;;
             --add-gboard) f_gboard=1 ;;
             --no-module) build_module=0 ;;
@@ -189,7 +198,7 @@ main() {
         f_cn_notif=0
     fi
 
-    if [ $f_sig -eq 0 ] && [ $f_kaorios_109 -eq 0 ] && [ $f_kaorios_2064 -eq 0 ] && [ $f_cn_notif -eq 0 ] && [ $f_theme_reset -eq 0 ] && [ $f_epm -eq 0 ] && [ $f_secure -eq 0 ] && [ $f_gboard -eq 0 ] && [ $f_fakegapps -eq 0 ]; then
+    if [ $f_sig -eq 0 ] && [ $f_kaorios_109 -eq 0 ] && [ $f_kaorios_2064 -eq 0 ] && [ $f_cn_notif -eq 0 ] && [ $f_theme_reset -eq 0 ] && [ $f_epm -eq 0 ] && [ $f_rotations -eq 0 ] && [ $f_abm -eq 0 ] && [ $f_settings_helper -eq 0 ] && [ $f_secure -eq 0 ] && [ $f_gboard -eq 0 ] && [ $f_fakegapps -eq 0 ]; then
         err "No features selected. Pass at least one feature flag (e.g. --disable-signature-verification, --kaorios 2.0.6.4, --kaorios 1.0.9, --fix-theme-reset, --rom-region cn)."
         exit 1
     fi
@@ -197,11 +206,12 @@ main() {
     init_env
     ensure_tools || exit 1
 
-    # Stage explicit JAR paths into WORK_DIR if passed outside WORK_DIR
+    # Stage explicit JAR/APK paths into WORK_DIR if passed outside WORK_DIR
     [ -n "$fw_jar" ] && [ "$(realpath "$fw_jar")" != "$(realpath -m "$WORK_DIR/framework.jar")" ] && cp "$fw_jar" "$WORK_DIR/framework.jar"
     [ -n "$sv_jar" ] && [ "$(realpath "$sv_jar")" != "$(realpath -m "$WORK_DIR/services.jar")" ] && cp "$sv_jar" "$WORK_DIR/services.jar"
     [ -n "$miui_sv_jar" ] && [ "$(realpath "$miui_sv_jar")" != "$(realpath -m "$WORK_DIR/miui-services.jar")" ] && cp "$miui_sv_jar" "$WORK_DIR/miui-services.jar"
     [ -n "$miui_fw_jar" ] && [ "$(realpath "$miui_fw_jar")" != "$(realpath -m "$WORK_DIR/miui-framework.jar")" ] && cp "$miui_fw_jar" "$WORK_DIR/miui-framework.jar"
+    [ -n "$sysui_apk" ] && [ "$(realpath "$sysui_apk")" != "$(realpath -m "$WORK_DIR/MiuiSystemUI.apk")" ] && cp "$sysui_apk" "$WORK_DIR/MiuiSystemUI.apk"
 
     # Auto-detect Android version & API level from input JAR DEX markers when --android auto
     if [ "$android_ver" = "auto" ]; then
@@ -230,6 +240,11 @@ main() {
         exit 1
     fi
 
+    if [ $f_abm -eq 1 ] && { [ ! -f "$WORK_DIR/framework.jar" ] || [ ! -f "$WORK_DIR/services.jar" ]; }; then
+        err "Auto Brightness Min requires BOTH framework.jar (for SettingsHelper) and services.jar in $WORK_DIR"
+        exit 1
+    fi
+
     local features_csv=""
     [ $f_sig -eq 1 ] && features_csv="${features_csv:+$features_csv,}disable_signature_verification"
     [ $f_kaorios_109 -eq 1 ] && features_csv="${features_csv:+$features_csv,}kaorios_toolbox_109"
@@ -237,6 +252,9 @@ main() {
     [ $f_cn_notif -eq 1 ] && features_csv="${features_csv:+$features_csv,}cn_notification_fix_${cn_notif_mode}"
     [ $f_theme_reset -eq 1 ] && features_csv="${features_csv:+$features_csv,}fix_theme_reset"
     [ $f_epm -eq 1 ] && features_csv="${features_csv:+$features_csv,}extended_power_menu"
+    [ $f_rotations -eq 1 ] && features_csv="${features_csv:+$features_csv,}allow_all_rotations"
+    [ $f_abm -eq 1 ] && features_csv="${features_csv:+$features_csv,}auto_brightness_min"
+    [ $f_settings_helper -eq 1 ] && features_csv="${features_csv:+$features_csv,}settings_helper"
     [ $f_secure -eq 1 ] && features_csv="${features_csv:+$features_csv,}disable_secure_flag"
     [ $f_gboard -eq 1 ] && features_csv="${features_csv:+$features_csv,}add_gboard"
     [ $f_fakegapps -eq 1 ] && features_csv="${features_csv:+$features_csv,}fakegapps"
@@ -253,35 +271,48 @@ main() {
     if [ $f_cn_notif -eq 1 ] && [ "$cn_notif_mode" = "fcm_surgical" ] && [ -f "$WORK_DIR/services.jar" ] && [ -f "$WORK_DIR/miui-services.jar" ]; then
         defer_cn_smali=1
     fi
-    if [ $f_sig -eq 1 ] || [ $f_kaorios_109 -eq 1 ] || [ $f_theme_reset -eq 1 ] || [ $f_epm -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ] || { [ $f_cn_notif -eq 1 ] && [ $defer_cn_smali -eq 0 ]; }; then
+    if [ $f_sig -eq 1 ] || [ $f_kaorios_109 -eq 1 ] || [ $f_theme_reset -eq 1 ] || [ $f_epm -eq 1 ] || [ $f_rotations -eq 1 ] || [ $f_abm -eq 1 ] || [ $f_settings_helper -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ] || { [ $f_cn_notif -eq 1 ] && [ $defer_cn_smali -eq 0 ]; }; then
         need_apktool=1
     fi
     if [ $need_apktool -eq 1 ]; then
         ensure_apktool || exit 1
     fi
 
-    # 1. framework.jar (apktool pass for Signature Bypass, Kaorios 1.0.9 Legacy, and/or Extended Power Menu)
-    if { [ $f_sig -eq 1 ] || [ $f_kaorios_109 -eq 1 ] || [ $f_epm -eq 1 ]; } && [ -f "$WORK_DIR/framework.jar" ]; then
+    # 1. framework.jar (Signature Bypass, Kaorios 1.0.9, Extended Power Menu, Allow All Rotations, SettingsHelper)
+    if { [ $f_sig -eq 1 ] || [ $f_kaorios_109 -eq 1 ] || [ $f_epm -eq 1 ] || [ $f_rotations -eq 1 ] || [ $f_settings_helper -eq 1 ]; } && [ -f "$WORK_DIR/framework.jar" ]; then
         local fw_dir
         fw_dir=$(decompile_jar "$WORK_DIR/framework.jar")
         [ "$android_ver" = "15" ] && python3 "${SCRIPTS_DIR}/patches/invoke_custom_a15.py" --dir "$fw_dir"
         [ $f_sig -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/signature_bypass.py" --target framework --dir "$fw_dir" --api "$api_level"
         [ $f_kaorios_109 -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/kaorios_109.py" --dir "$fw_dir" --utils-dir "${PROJECT_ROOT}/kaorios_toolbox/utils/kaorios"
         [ $f_epm -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/extended_power_menu.py" --target framework --dir "$fw_dir"
+        [ $f_rotations -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/allow_all_rotations.py" --target framework --dir "$fw_dir"
+        [ $f_settings_helper -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/settings_helper.py" --dir "$fw_dir" --pack-dir "${PROJECT_ROOT}/templates/smali-packs/SettingsHelper"
         recompile_jar "$WORK_DIR/framework.jar" >/dev/null
         rm -rf "$fw_dir"
     fi
 
-    # 2. services.jar (apktool pass for Signature Bypass, Extended Power Menu, and/or Disable Secure Flag)
-    if { [ $f_sig -eq 1 ] || [ $f_epm -eq 1 ] || [ $f_secure -eq 1 ]; } && [ -f "$WORK_DIR/services.jar" ]; then
+    # 2. services.jar (Signature Bypass, Extended Power Menu, Allow All Rotations, Auto Brightness Min, Disable Secure Flag)
+    if { [ $f_sig -eq 1 ] || [ $f_epm -eq 1 ] || [ $f_rotations -eq 1 ] || [ $f_abm -eq 1 ] || [ $f_secure -eq 1 ]; } && [ -f "$WORK_DIR/services.jar" ]; then
         local sv_dir
         sv_dir=$(decompile_jar "$WORK_DIR/services.jar")
         [ "$android_ver" = "15" ] && python3 "${SCRIPTS_DIR}/patches/invoke_custom_a15.py" --dir "$sv_dir"
         [ $f_sig -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/signature_bypass.py" --target services --dir "$sv_dir" --api "$api_level"
         [ $f_epm -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/extended_power_menu.py" --target services --dir "$sv_dir"
+        [ $f_rotations -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/allow_all_rotations.py" --target services --dir "$sv_dir"
+        [ $f_abm -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/auto_brightness_min.py" --dir "$sv_dir" --api "$api_level" --pack-dir "${PROJECT_ROOT}/templates/smali-packs/automatic_brightness_min"
         [ $f_secure -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/disable_secure_flag.py" --target services --dir "$sv_dir"
         recompile_jar "$WORK_DIR/services.jar" >/dev/null
         rm -rf "$sv_dir"
+    fi
+
+    # 2b. Optional stock MiuiSystemUI.apk DEX-only patch for Extended Power Menu (works without LSPosed!)
+    if [ $f_epm -eq 1 ] && [ -f "$WORK_DIR/MiuiSystemUI.apk" ]; then
+        python3 "${SCRIPTS_DIR}/patches/extended_power_menu.py" \
+            --target miui-systemui \
+            --apk "$WORK_DIR/MiuiSystemUI.apk" \
+            --out "$WORK_DIR/MiuiSystemUI_patched.apk" \
+            --apktool "${TOOLS_DIR}/apktool.jar"
     fi
 
     # 3. miui-services.jar (Signature Bypass / Theme Reset Fix / Secure Flag / Gboard / or non-deferred CN Notification Fix)
