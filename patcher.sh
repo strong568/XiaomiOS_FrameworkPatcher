@@ -55,7 +55,7 @@ Feature Flags:
   --cn-notification-mode <mode>     fcm_surgical (default: biplobsd v1.5 + WebUI + Smali fallback) or standard
   --fix-theme-reset                 Fix Xiaomi MIUI/HyperOS Theme & Font Auto-Reset (miui-framework + miui-services)
   --extended-power-menu             Extended Power Menu reboot(I)V (framework + services + optional stock MiuiSystemUI.apk)
-  --systemui-plugin-mode <mode>     MiuiSystemUIPlugin.apk mod: none (default), header_bar (Clock+Weather+↻/⏻/⚙), or full_mod (header_bar + native 3-Pill Power Menu)
+  --systemui-plugin-mode <mode>     MiuiSystemUIPlugin.apk mod: none (default) or header_bar (Clock+Weather+↻/⏻/⚙)
   --allow-all-rotations             Enable 360°/180° screen rotation via Settings.System allow_all_rotations (framework + services)
   --auto-brightness-min             Configure minimum auto-brightness floor via auto_brightnes_min_value (services + auto SettingsHelper)
   --add-settings-helper             Inject SettingsHelper & CustomUpdater library into framework.jar
@@ -172,8 +172,7 @@ main() {
                 case "${1:-none}" in
                     none|off|"") plugin_mode="none" ;;
                     header_bar|buttons_3|3buttons) plugin_mode="header_bar" ;;
-                    full_mod|full) plugin_mode="full_mod" ;;
-                    *) err "Unsupported --systemui-plugin-mode: ${1:-} (use none, header_bar, or full_mod)"; exit 1 ;;
+                    *) err "Unsupported --systemui-plugin-mode: ${1:-} (use none or header_bar)"; exit 1 ;;
                 esac
                 ;;
             --allow-all-rotations) f_rotations=1 ;;
@@ -328,20 +327,14 @@ main() {
 
     # 2b. Optional stock MiuiSystemUI.apk DEX-only patch for Extended Power Menu (works without LSPosed!)
     if [ $f_epm -eq 1 ] && [ -f "$WORK_DIR/MiuiSystemUI.apk" ]; then
-        local sysui_extra_args=()
-        if [ "$plugin_mode" = "full_mod" ]; then
-            # Keep MiuiSystemUIPlugin's native 3-pill MiuiGlobalActionsDialog active; only sync reboot(Z)->reboot(I)
-            sysui_extra_args+=(--sync-reboot-only)
-        fi
         python3 "${SCRIPTS_DIR}/patches/extended_power_menu.py" \
             --target miui-systemui \
             --apk "$WORK_DIR/MiuiSystemUI.apk" \
             --out "$WORK_DIR/MiuiSystemUI_patched.apk" \
-            --apktool "${TOOLS_DIR}/apktool.jar" \
-            "${sysui_extra_args[@]}"
+            --apktool "${TOOLS_DIR}/apktool.jar"
     fi
 
-    # 2c. Optional MiuiSystemUIPlugin.apk patcher (header_bar: Clock+Weather+3 buttons, or full_mod: full native 3-pill mod)
+    # 2c. Optional MiuiSystemUIPlugin.apk patcher (header_bar: Clock + Weather + ↻/⏻/⚙ buttons)
     if [ "$plugin_mode" != "none" ] && [ -f "$WORK_DIR/MiuiSystemUIPlugin.apk" ]; then
         python3 "${SCRIPTS_DIR}/patches/systemui_plugin_mod.py" \
             --mode "$plugin_mode" \

@@ -53,7 +53,7 @@ on:
         required: false
         type: string
       miui_systemui_plugin_url:
-        description: 'Optional Direct/GDrive URL to stock MiuiSystemUIPlugin.apk (for Control Center Clock+Weather+3 buttons or Full Mod)'
+        description: 'Optional Direct/GDrive URL to stock MiuiSystemUIPlugin.apk (for Control Center Clock+Weather+3 buttons header bar)'
         required: false
         type: string
       disable_signature_verification:
@@ -94,19 +94,18 @@ on:
         default: true
         type: boolean
       extended_power_menu:
-        description: 'Extended Power Menu reboot(I)V (Reboot/Recovery/Fastboot/FastbootD/Safe Mode — provide miui_systemui_url or systemui_plugin_mode=full_mod)'
+        description: 'Extended Power Menu reboot(I)V (Reboot/Recovery/Fastboot/FastbootD/Safe Mode — provide miui_systemui_url for 3-Pill UI)'
         required: false
         default: false
         type: boolean
       systemui_plugin_mode:
-        description: 'MiuiSystemUIPlugin.apk mod: none, header_bar (Clock + Weather + ↻/⏻/⚙ buttons), or full_mod (header_bar + native 3-Pill Xiaomi Power Menu)'
+        description: 'MiuiSystemUIPlugin.apk mod: none or header_bar (Clock + Weather + ↻/⏻/⚙ buttons)'
         required: false
         default: 'none'
         type: choice
         options:
           - 'none'
           - 'header_bar'
-          - 'full_mod'
       allow_all_rotations:
         description: 'Allow All Rotations (360°/180° rotation via Settings.System allow_all_rotations)'
         required: false

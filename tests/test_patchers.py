@@ -771,40 +771,26 @@ class TestXiaomiOSPatchers(unittest.TestCase):
             self.assertIn("iget v1, p0, Lcom/android/server/display/AutomaticBrightnessController;->mScreenBrightnessRangeMinimum:F", abc_txt)
             self.assertEqual(auto_brightness_min.patch_services(sv_root, 36, abm_pack), 0)
 
-    def test_systemui_plugin_mod_header_bar_and_full_mod_and_idempotency(self):
+    def test_systemui_plugin_mod_header_bar_and_idempotency(self):
         with tempfile.TemporaryDirectory() as tmp:
-            # Prepare synthetic decompiled MiuiSystemUIPlugin tree
             def make_plugin_tree(root: Path) -> None:
                 (root / "res" / "layout").mkdir(parents=True)
                 (root / "res" / "drawable").mkdir(parents=True)
                 (root / "res" / "values").mkdir(parents=True)
-                (root / "res" / "values-vi").mkdir(parents=True)
-                (root / "res" / "values-zh-rCN").mkdir(parents=True)
                 (root / "res" / "layout" / "device_controls_entry.xml").write_text("<LinearLayout/>\n", encoding="utf-8")
                 (root / "res" / "drawable" / "ic_reboot.xml").write_text("<vector/>\n", encoding="utf-8")
                 (root / "res" / "drawable" / "ic_shutdown.xml").write_text("<vector/>\n", encoding="utf-8")
-                (root / "res" / "values" / "colors.xml").write_text('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n</resources>\n', encoding="utf-8")
-                (root / "res" / "values" / "strings.xml").write_text('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n</resources>\n', encoding="utf-8")
-                (root / "res" / "values-vi" / "strings.xml").write_text('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n</resources>\n', encoding="utf-8")
-                (root / "res" / "values-zh-rCN" / "strings.xml").write_text('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n</resources>\n', encoding="utf-8")
                 (root / "res" / "values" / "dimens.xml").write_text(
                     '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <dimen name="slider_margin_end">160.0dip</dimen>\n</resources>\n',
                     encoding="utf-8",
                 )
                 (root / "res" / "values" / "public.xml").write_text(
                     '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
-                    '    <public type="color" name="reboot_color" id="0x7f060644" />\n'
                     '    <public type="drawable" name="ic_reboot" id="0x7f080a00" />\n'
-                    '    <public type="string" name="restart" id="0x7f110300" />\n'
                     '</resources>\n',
                     encoding="utf-8",
                 )
-                ga_dir = root / "smali_classes2" / "com" / "android" / "systemui" / "miui" / "globalactions"
-                ga_dir.mkdir(parents=True)
-                (ga_dir / "MiuiGlobalActionsDialog.smali").write_text(".class Lcom/android/systemui/miui/globalactions/MiuiGlobalActionsDialog;\n", encoding="utf-8")
-                (ga_dir / "R$drawable.smali").write_text(".class public final Lcom/android/systemui/miui/globalactions/R$drawable;\n# direct methods\n", encoding="utf-8")
-                (ga_dir / "R$string.smali").write_text(".class public final Lcom/android/systemui/miui/globalactions/R$string;\n# direct methods\n", encoding="utf-8")
-                (ga_dir / "R$color.smali").write_text(".class public final Lcom/android/systemui/miui/globalactions/R$color;\n# direct methods\n", encoding="utf-8")
+                (root / "smali_classes2").mkdir(parents=True)
 
             # 1. header_bar mode
             hb = Path(tmp) / "hb"
@@ -816,32 +802,22 @@ class TestXiaomiOSPatchers(unittest.TestCase):
             self.assertTrue((hb / "assets/weather/weather_icon_0_day.png").is_file())
             self.assertTrue((hb / "smali_classes3/htos/widget/PowerMenu.smali").is_file())
             self.assertIn("Process;->killProcess(I)V", (hb / "smali_classes3/htos/widget/NAImageViewOnClickAppClass.smali").read_text())
+            self.assertIn(":catchall_1", (hb / "smali_classes3/com/android/systemui/statusbar/WeatherIcons.smali").read_text())
+            self.assertIn(":catchall_1", (hb / "smali_classes3/com/android/systemui/statusbar/WeatherView$WeatherRunnable.smali").read_text())
             self.assertIn('name="ic_cc_settings" id="0x7f080a01"', (hb / "res/values/public.xml").read_text())
-            # Must NOT touch slider_margin_end or add full_mod drawables
             self.assertIn("160.0dip", (hb / "res/values/dimens.xml").read_text())
-            self.assertFalse((hb / "res/drawable/ic_bootloader.xml").exists())
             # Idempotency
             self.assertEqual(systemui_plugin_mod.patch_decompiled_plugin(hb, mode="header_bar"), 0)
 
-            # 2. full_mod mode
-            fm = Path(tmp) / "fm"
-            make_plugin_tree(fm)
-            edits_fm = systemui_plugin_mod.patch_decompiled_plugin(fm, mode="full_mod")
-            self.assertGreater(edits_fm, edits_hb)
-            self.assertIn("40.0dip", (fm / "res/values/dimens.xml").read_text())
-            self.assertIn("Máy bay", (fm / "res/values-vi/strings.xml").read_text())
-            self.assertIn("bootloader_color", (fm / "res/values/colors.xml").read_text())
-            self.assertTrue((fm / "res/drawable/ic_bootloader.xml").is_file())
-            # Dynamic public.xml ID must exactly match synced R$drawable.smali
-            pub_txt = (fm / "res/values/public.xml").read_text()
-            r_drw_txt = (fm / "smali_classes2/com/android/systemui/miui/globalactions/R$drawable.smali").read_text()
-            self.assertIn('name="ic_bootloader" id="0x7f080a04"', pub_txt)
-            self.assertIn(".field public static final ic_bootloader:I = 0x7f080a04", r_drw_txt)
-            util_txt = (fm / "smali_classes2/com/android/systemui/miui/globalactions/Util.smali").read_text()
-            self.assertIn("IStatusBarService;->reboot(I)V", util_txt)
-            self.assertIn("Settings$System;->getInt(", util_txt)
-            # Idempotency
-            self.assertEqual(systemui_plugin_mod.patch_decompiled_plugin(fm, mode="full_mod"), 0)
+            # 2. Removed full_mod must be rejected
+            with self.assertRaises(ValueError):
+                systemui_plugin_mod.patch_decompiled_plugin(hb, mode="full_mod")
+
+            # 3. Missing device_controls_entry.xml must fail clearly
+            empty = Path(tmp) / "empty"
+            (empty / "res" / "values").mkdir(parents=True)
+            with self.assertRaises(FileNotFoundError):
+                systemui_plugin_mod.patch_decompiled_plugin(empty, mode="header_bar")
 
 
 if __name__ == "__main__":

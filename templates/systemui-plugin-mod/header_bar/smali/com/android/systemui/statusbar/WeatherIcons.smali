@@ -124,6 +124,9 @@
 
     iget-object v0, p0, Lcom/android/systemui/statusbar/WeatherIcons;->mContext:Landroid/content/Context;
 
+    const/4 v1, 0x0
+
+    :try_start_0
     invoke-virtual {v0}, Landroid/content/Context;->getContentResolver()Landroid/content/ContentResolver;
 
     move-result-object v2
@@ -146,7 +149,7 @@
 
     move-result-object v1
 
-    if-eqz v1, :cond_1
+    if-eqz v1, :cond_0
 
     invoke-interface {v1}, Landroid/database/Cursor;->moveToFirst()Z
 
@@ -189,11 +192,30 @@
     move-result-wide v7
 
     iput-wide v7, p0, Lcom/android/systemui/statusbar/WeatherIcons;->SUNSET:J
+    :try_end_0
+    .catchall {:try_start_0 .. :try_end_0} :catchall_0
 
     :cond_0
-    invoke-interface {v1}, Landroid/database/Cursor;->close()V
+    if-eqz v1, :cond_1
 
+    :try_start_1
+    invoke-interface {v1}, Landroid/database/Cursor;->close()V
+    :try_end_1
+    .catchall {:try_start_1 .. :try_end_1} :catchall_1
+
+    goto :goto_0
+
+    :catchall_0
+    if-eqz v1, :cond_1
+
+    :try_start_2
+    invoke-interface {v1}, Landroid/database/Cursor;->close()V
+    :try_end_2
+    .catchall {:try_start_2 .. :try_end_2} :catchall_1
+
+    :catchall_1
     :cond_1
+    :goto_0
     invoke-virtual {p0, v0}, Lcom/android/systemui/statusbar/WeatherIcons;->getImageFromAssets(Landroid/content/Context;)V
 
     return-void
@@ -228,6 +250,7 @@
 .method public getImageFromAssets(Landroid/content/Context;)V
     .locals 4
 
+    :try_start_0
     new-instance v0, Ljava/lang/StringBuilder;
 
     invoke-direct {v0}, Ljava/lang/StringBuilder;-><init>()V
@@ -277,7 +300,10 @@
     invoke-virtual {p0, v1}, Landroid/widget/ImageView;->setImageDrawable(Landroid/graphics/drawable/Drawable;)V
 
     invoke-virtual {p1}, Ljava/io/InputStream;->close()V
+    :try_end_0
+    .catchall {:try_start_0 .. :try_end_0} :catchall_0
 
+    :catchall_0
     return-void
 .end method
 
@@ -385,6 +411,7 @@
     return-void
 
     :cond_0
+    :try_start_0
     invoke-virtual {v0}, Landroid/content/Context;->getContentResolver()Landroid/content/ContentResolver;
 
     move-result-object v0
@@ -400,7 +427,10 @@
     iget-object v3, p0, Lcom/android/systemui/statusbar/WeatherIcons;->mWeatherObserver:Landroid/database/ContentObserver;
 
     invoke-virtual {v0, v1, v2, v3}, Landroid/content/ContentResolver;->registerContentObserver(Landroid/net/Uri;ZLandroid/database/ContentObserver;)V
+    :try_end_0
+    .catchall {:try_start_0 .. :try_end_0} :catchall_0
 
+    :catchall_0
     invoke-direct {p0}, Lcom/android/systemui/statusbar/WeatherIcons;->updateWeatherInfo()V
 
     return-void
@@ -411,6 +441,7 @@
 
     invoke-super {p0}, Landroid/widget/ImageView;->onDetachedFromWindow()V
 
+    :try_start_0
     iget-object v0, p0, Lcom/android/systemui/statusbar/WeatherIcons;->mContext:Landroid/content/Context;
 
     invoke-virtual {v0}, Landroid/content/Context;->getContentResolver()Landroid/content/ContentResolver;
@@ -420,6 +451,9 @@
     iget-object v1, p0, Lcom/android/systemui/statusbar/WeatherIcons;->mWeatherObserver:Landroid/database/ContentObserver;
 
     invoke-virtual {v0, v1}, Landroid/content/ContentResolver;->unregisterContentObserver(Landroid/database/ContentObserver;)V
+    :try_end_0
+    .catchall {:try_start_0 .. :try_end_0} :catchall_0
 
+    :catchall_0
     return-void
 .end method

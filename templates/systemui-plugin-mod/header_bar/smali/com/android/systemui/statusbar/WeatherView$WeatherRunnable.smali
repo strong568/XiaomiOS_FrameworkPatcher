@@ -151,7 +151,7 @@
     invoke-interface {v2}, Landroid/database/Cursor;->close()V
     :try_end_0
     .catch Ljava/lang/IllegalArgumentException; {:try_start_0 .. :try_end_0} :catch_0
-    .catchall {:try_start_0 .. :try_end_0} :catchall_0
+    .catchall {:try_start_0 .. :try_end_0} :catchall_1
 
     goto :goto_0
 
@@ -171,6 +171,22 @@
     move-result-object v3
     :try_end_1
     .catchall {:try_start_1 .. :try_end_1} :catchall_0
+
+    move-object v0, v3
+
+    goto :goto_0
+
+    :catchall_1
+    move-exception v2
+
+    :try_start_2
+    iget-object v3, p0, Lcom/android/systemui/statusbar/WeatherView$WeatherRunnable;->this$0:Lcom/android/systemui/statusbar/WeatherView;
+
+    invoke-static {v3}, Lcom/android/systemui/statusbar/WeatherView;->access$300(Lcom/android/systemui/statusbar/WeatherView;)Ljava/lang/String;
+
+    move-result-object v3
+    :try_end_2
+    .catchall {:try_start_2 .. :try_end_2} :catchall_0
 
     move-object v0, v3
 

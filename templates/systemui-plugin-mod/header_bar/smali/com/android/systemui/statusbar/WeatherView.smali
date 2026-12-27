@@ -109,6 +109,7 @@
 
     iput-object v0, p0, Lcom/android/systemui/statusbar/WeatherView;->mWeatherRunnable:Lcom/android/systemui/statusbar/WeatherView$WeatherRunnable;
 
+    :try_start_0
     invoke-virtual {p1}, Landroid/content/Context;->getContentResolver()Landroid/content/ContentResolver;
 
     move-result-object v0
@@ -120,7 +121,10 @@
     const/4 v3, 0x1
 
     invoke-virtual {v0, v1, v3, v2}, Landroid/content/ContentResolver;->registerContentObserver(Landroid/net/Uri;ZLandroid/database/ContentObserver;)V
+    :try_end_0
+    .catchall {:try_start_0 .. :try_end_0} :catchall_0
 
+    :catchall_0
     new-instance v0, Lcom/android/systemui/statusbar/WeatherView$OnClickListener;
 
     invoke-direct {v0, p0}, Lcom/android/systemui/statusbar/WeatherView$OnClickListener;-><init>(Lcom/android/systemui/statusbar/WeatherView;)V
@@ -286,6 +290,7 @@
 
     if-eqz v0, :cond_0
 
+    :try_start_0
     iget-object v0, p0, Lcom/android/systemui/statusbar/WeatherView;->mContext:Landroid/content/Context;
 
     invoke-virtual {v0}, Landroid/content/Context;->getContentResolver()Landroid/content/ContentResolver;
@@ -295,7 +300,10 @@
     iget-object v1, p0, Lcom/android/systemui/statusbar/WeatherView;->mWeatherObserver:Landroid/database/ContentObserver;
 
     invoke-virtual {v0, v1}, Landroid/content/ContentResolver;->unregisterContentObserver(Landroid/database/ContentObserver;)V
+    :try_end_0
+    .catchall {:try_start_0 .. :try_end_0} :catchall_0
 
+    :catchall_0
     :cond_0
     return-void
 .end method
