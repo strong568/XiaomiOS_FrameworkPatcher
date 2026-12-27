@@ -13,7 +13,7 @@ jobs:
 
       - name: Check Bash syntax
         run: |
-          for f in patcher.sh scripts/core/*.sh templates/universal-module/*.sh; do
+          for f in patcher.sh scripts/core/*.sh templates/universal-module/*.sh templates/cn-fcm/*.sh; do
             bash -n "$f"
           done
 

@@ -3,6 +3,8 @@ backup/
 build_module/
 kaorios_2064_out/
 kaorios_2064_payload/
+tools/fcm-host/
+cn_fcm_assets/
 *.jar
 !tools/versions.lock
 *.zip

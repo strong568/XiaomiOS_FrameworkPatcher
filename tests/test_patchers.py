@@ -164,8 +164,35 @@ class TestXiaomiOSPatchers(unittest.TestCase):
 """,
                 encoding="utf-8",
             )
+            greeze = ms_root / "smali" / "com" / "miui" / "server" / "greeze" / "GreezeManagerService.smali"
+            greeze.parent.mkdir(parents=True)
+            greeze.write_text(
+                """.class public Lcom/miui/server/greeze/GreezeManagerService;
+.method public triggerGMSLimitAction()V
+    .locals 1
+    const/4 v0, 0x1
+    return-void
+.end method
+.method public isGmsApp(Ljava/lang/String;)Z
+    .locals 1
+    const/4 v0, 0x1
+    return v0
+.end method
+""",
+                encoding="utf-8",
+            )
+            aurogon = ms_root / "smali" / "com" / "miui" / "server" / "greeze" / "AurogonFilterManager.smali"
+            aurogon.write_text(
+                """.class public Lcom/miui/server/greeze/AurogonFilterManager;
+.method public filter(ILjava/lang/String;I)Z
+    .locals 0
+    const/4 p1, 0x1
+    return p1
+.end method
+""",
+                encoding="utf-8",
+            )
             pm = ms_root / "smali" / "com" / "miui" / "server" / "greeze" / "PolicyManager.smali"
-            pm.parent.mkdir(parents=True)
             pm.write_text(
                 """.class public Lcom/miui/server/greeze/PolicyManager;
 .method static constructor <clinit>()V
@@ -177,9 +204,26 @@ class TestXiaomiOSPatchers(unittest.TestCase):
 """,
                 encoding="utf-8",
             )
-            self.assertEqual(cn_notification_fix.patch_miui_services(ms_root), 2)
+
+            # 1) fcm_surgical mode (default): patches Greeze + Aurogon + IS_INTERNATIONAL_BUILD, preserves CN_MODEL
+            n_surg = cn_notification_fix.patch_miui_services(ms_root, mode="fcm_surgical")
+            self.assertEqual(n_surg, 4)
             self.assertIn("const/4 v5, 0x1", bq.read_text())
+            self.assertNotIn("const/4 v0, 0x1", greeze.read_text())
+            self.assertIn("const/4 v0, 0x0", greeze.read_text())
+            aurogon_text = aurogon.read_text()
+            self.assertIn(".locals 1", aurogon_text)
+            self.assertIn("cond_xiaomios_gms_shield", aurogon_text)
+            self.assertIn("mContinueReason:I", aurogon_text)
+            self.assertNotIn("const/4 v0, 0x0", pm.read_text())
+
+            # Idempotency check in fcm_surgical mode
+            self.assertEqual(cn_notification_fix.patch_miui_services(ms_root, mode="fcm_surgical"), 0)
+
+            # 2) standard mode: additionally forces PolicyManager.CN_MODEL = false
+            self.assertEqual(cn_notification_fix.patch_miui_services(ms_root, mode="standard"), 1)
             self.assertIn("const/4 v0, 0x0", pm.read_text())
+            self.assertEqual(cn_notification_fix.patch_miui_services(ms_root, mode="standard"), 0)
 
             # Secure flag
             wmsi = ms_root / "smali" / "com" / "android" / "server" / "wm" / "WindowManagerServiceImpl.smali"

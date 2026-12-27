@@ -15,6 +15,14 @@ on:
           - '15'
           - '16'
           - '17'
+      rom_region:
+        description: 'ROM region: choosing "cn" automatically enables China Notification & FCM Fix (biplobsd v1.5 + runtime PowerKeeper/GMS fix)'
+        required: true
+        default: 'cn'
+        type: choice
+        options:
+          - 'cn'
+          - 'global'
       device_codename:
         description: 'Device codename (e.g. munch, houji, nuwa)'
         required: true
@@ -28,11 +36,11 @@ on:
         required: false
         type: string
       services_url:
-        description: 'Direct/GDrive URL to services.jar (required for Signature Bypass, Kaorios 2.0.6.4, Secure Flag, or FakeGApps)'
+        description: 'Direct/GDrive URL to services.jar (required for Signature Bypass, Kaorios 2.0.6.4, Surgical CN FCM, Secure Flag, or FakeGApps)'
         required: false
         type: string
       miui_services_url:
-        description: 'Direct/GDrive URL to miui-services.jar (optional; for MIUI/HyperOS Signature Bypass, CN Notif Fix, Secure Flag, Gboard)'
+        description: 'Direct/GDrive URL to miui-services.jar (required for CN Notification/FCM Fix, MIUI Signature Bypass, Secure Flag, Gboard)'
         required: false
         type: string
       miui_framework_url:
@@ -58,11 +66,15 @@ on:
           - 'miuix'
           - 'standard'
           - 'none'
-      cn_notification_fix:
-        description: 'China MIUI / HyperOS Notification & Greeze CN_MODEL Fix'
+      cn_notification_mode:
+        description: 'CN Notification/FCM mode (auto-runs when rom_region=cn): fcm_surgical (biplobsd v1.5 + WebUI + Smali fallback), standard (CN_MODEL=false), or off'
         required: false
-        default: false
-        type: boolean
+        default: 'fcm_surgical'
+        type: choice
+        options:
+          - 'fcm_surgical'
+          - 'standard'
+          - 'off'
       disable_secure_flag:
         description: 'Disable Secure Flag (allow screenshots/screen recording)'
         required: false
@@ -86,7 +98,7 @@ on:
 
 jobs:
   patch:
-    name: Patch MIUI/HyperOS A${{ inputs.android_version }} (${{ inputs.device_codename }})
+    name: Patch MIUI/HyperOS A${{ inputs.android_version }} ${{ inputs.rom_region }} (${{ inputs.device_codename }})
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -107,14 +119,16 @@ jobs:
           sudo apt-get install -y zip unzip curl wget python3 python3-pip
           pip3 install --break-system-packages gdown || pip3 install gdown
 
-      - name: Cache tools (apktool & Kaorios-Patcher CLI)
+      - name: Cache tools (apktool, Kaorios-Patcher CLI & FCM Fix v1.5)
         uses: actions/cache@v4
         with:
           path: |
             tools/apktool.jar
             tools/kaorios-patcher-all.jar
+            tools/HyperOS_FCM_OnTheFly_Fix-v1.5.zip
+            tools/fcm-host
             ~/.gradle/caches
-          key: xiaomios-tools-2.0.6.4-${{ runner.os }}-${{ hashFiles('tools/versions.lock') }}
+          key: xiaomios-tools-2.0.6.4-fcm1.5-${{ runner.os }}-${{ hashFiles('tools/versions.lock') }}
 
       - name: Download input JARs
         env:
@@ -161,14 +175,15 @@ jobs:
           chmod +x patcher.sh scripts/core/*.sh
           ARGS=(
             --android "${{ inputs.android_version }}"
+            --rom-region "${{ inputs.rom_region }}"
             --device "${{ inputs.device_codename }}"
             --version "${{ inputs.rom_version }}"
             --work-dir "$PWD/work"
             --kaorios-apk-variant "${{ inputs.kaorios_apk_variant }}"
+            --cn-notification-mode "${{ inputs.cn_notification_mode }}"
           )
           [ "${{ inputs.disable_signature_verification }}" = "true" ] && ARGS+=(--disable-signature-verification)
           [ "${{ inputs.kaorios_2064 }}" = "true" ] && ARGS+=(--kaorios-2064)
-          [ "${{ inputs.cn_notification_fix }}" = "true" ] && ARGS+=(--cn-notification-fix)
           [ "${{ inputs.disable_secure_flag }}" = "true" ] && ARGS+=(--disable-secure-flag)
           [ "${{ inputs.add_gboard }}" = "true" ] && ARGS+=(--add-gboard)
           [ "${{ inputs.fakegapps }}" = "true" ] && ARGS+=(--fakegapps)
@@ -182,7 +197,7 @@ jobs:
       - name: Upload Module ZIP & Patched JARs
         uses: actions/upload-artifact@v4
         with:
-          name: xiaomios-patch-a${{ inputs.android_version }}-${{ inputs.device_codename }}-${{ github.run_id }}
+          name: xiaomios-patch-a${{ inputs.android_version }}-${{ inputs.rom_region }}-${{ inputs.device_codename }}-${{ github.run_id }}
           path: |
             work/XiaomiOS-FrameworkPatcher-*.zip
             work/*_patched.jar
@@ -196,18 +211,19 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: build-a${{ inputs.android_version }}-${{ github.run_id }}
-          name: "Android ${{ inputs.android_version }} | ${{ inputs.device_codename }} | ${{ inputs.rom_version }}"
+          name: "Android ${{ inputs.android_version }} (${{ inputs.rom_region }}) | ${{ inputs.device_codename }} | ${{ inputs.rom_version }}"
           files: |
             work/XiaomiOS-FrameworkPatcher-*.zip
             work/build-manifest.json
           body: |
             **XiaomiOS Framework Patcher (MIUI / HyperOS A12+)**
             - **Android:** ${{ inputs.android_version }}
+            - **ROM Region:** `${{ inputs.rom_region }}`
             - **Device:** `${{ inputs.device_codename }}`
             - **ROM Version:** `${{ inputs.rom_version }}`
             - **Signature Bypass:** ${{ inputs.disable_signature_verification }}
             - **Kaorios Toolbox 2.0.6.4:** ${{ inputs.kaorios_2064 }} (APK: `${{ inputs.kaorios_apk_variant }}`)
-            - **CN Notification Fix:** ${{ inputs.cn_notification_fix }}
+            - **CN Notification / FCM Mode:** `${{ inputs.cn_notification_mode }}` (auto-enabled when `rom_region=cn`)
             - **Disable Secure Flag:** ${{ inputs.disable_secure_flag }}
             - **Add Gboard:** ${{ inputs.add_gboard }}
             - **FakeGApps (microG):** ${{ inputs.fakegapps }}

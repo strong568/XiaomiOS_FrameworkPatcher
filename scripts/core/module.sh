@@ -10,6 +10,7 @@ create_universal_module() {
     local features_csv="${6:-}"
     local workflow_run_id="${7:-local}"
     local workflow_url="${8:-}"
+    local cn_fcm_enabled="${9:-0}"
 
     local tpl_dir="${PROJECT_ROOT}/templates/universal-module"
     local build_dir="${WORK_DIR}/build_module"
@@ -81,6 +82,39 @@ EOF
                 mkdir -p "$build_dir/system/priv-app/KaoriosToolbox"
                 cp "$k2_payload/KaoriosToolbox.apk" "$build_dir/system/priv-app/KaoriosToolbox/KaoriosToolbox.apk"
                 log "  • Bundled KaoriosToolbox 2.0.6.4 APK"
+            fi
+        fi
+    fi
+
+    # China ROM Notification & FCM runtime layer (+ KernelSU/APatch/Magisk WebUI when surgical FCM applied)
+    if [ "$cn_fcm_enabled" = "1" ]; then
+        log "Packaging China ROM Notification & FCM runtime layer..."
+        cp "${PROJECT_ROOT}/templates/cn-fcm/cn_fcm_boot.sh" "$build_dir/cn_fcm_boot.sh"
+        chmod +x "$build_dir/cn_fcm_boot.sh"
+        cat >> "$build_dir/service.sh" <<'EOF'
+
+# China ROM Notification & FCM Push Fix (PowerKeeper GMS disarm, Doze/AppOps, Lockscreen/AOD wakeup)
+if [ -f "${MODDIR:-${0%/*}}/cn_fcm_boot.sh" ]; then
+    sh "${MODDIR:-${0%/*}}/cn_fcm_boot.sh" &
+fi
+EOF
+        local fcm_assets="${WORK_DIR}/cn_fcm_assets"
+        if [ -f "${fcm_assets}/.surgical_applied" ]; then
+            if [ -f "${fcm_assets}/common.sh" ]; then
+                sed 's/\*fcm_notification_fix(/*xiaomios_framework_patcher(/g' "${fcm_assets}/common.sh" > "$build_dir/common.sh"
+            fi
+            if [ -d "${fcm_assets}/webroot" ]; then
+                cp -r "${fcm_assets}/webroot" "$build_dir/webroot"
+                for wfile in "$build_dir/webroot/app.js" "$build_dir/webroot/cgi-bin/exec"; do
+                    if [ -f "$wfile" ]; then
+                        sed -i \
+                            -e 's|/data/adb/modules/fcm_notification_fix|/data/adb/modules/xiaomios_framework_patcher|g' \
+                            -e 's|/data/adb/modules_update/fcm_notification_fix|/data/adb/modules_update/xiaomios_framework_patcher|g' \
+                            "$wfile"
+                    fi
+                done
+                chmod +x "$build_dir/webroot/cgi-bin/exec" 2>/dev/null || true
+                log "  • Bundled KernelSU/APatch/Magisk FCM WebUI (Allow All / Whitelist / Blacklist + 6 Sound Anti-Mute)"
             fi
         fi
     fi

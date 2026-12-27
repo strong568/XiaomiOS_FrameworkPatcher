@@ -28,6 +28,7 @@ Required:
 
 Optional Target Overrides:
   --api <31..37>                  Explicit Android API level (auto-derived from --android if omitted)
+  --rom-region <cn|global>        ROM region (default: global). Setting 'cn' auto-enables CN Notification & FCM Fix!
   --work-dir <dir>                Working directory containing input JARs (default: current directory)
   --framework <path>              Path to framework.jar (default: <work-dir>/framework.jar)
   --services <path>               Path to services.jar (default: <work-dir>/services.jar)
@@ -45,7 +46,9 @@ Feature Flags:
   --kaorios-redivision              Enable DEX redivision on 65535-method overflow
   --kaorios-backend <zip>           Override bundled classes.dex / libkaoripif.so from a custom backend ZIP
   --fakegapps                       Standalone FakeGApps signature spoofing for microG (services.jar)
-  --cn-notification-fix             China MIUI/HyperOS notification & Greeze CN_MODEL fix (miui-services.jar)
+  --cn-notification-fix             Enable China MIUI/HyperOS Notification & FCM Fix (auto-enabled when --rom-region cn)
+  --no-cn-notification-fix          Explicitly disable CN Notification Fix even when --rom-region cn
+  --cn-notification-mode <mode>     fcm_surgical (default: biplobsd v1.5 + WebUI + Smali fallback) or standard
   --disable-secure-flag             Allow screenshots/recording in secure apps (services + miui-services)
   --add-gboard                      Enable Gboard IME support on China ROMs (miui-services + miui-framework)
   --no-module                       Only output patched JARs (skip Magisk/KSU module ZIP)
@@ -70,17 +73,20 @@ default_api_for_android() {
 main() {
     local android_ver=""
     local api_level=""
+    local rom_region="global"
     local device_name=""
     local version_name=""
     local fw_jar="" sv_jar="" miui_sv_jar="" miui_fw_jar=""
 
-    local f_sig=0 f_kaorios_2064=0 f_cn_notif=0 f_secure=0 f_gboard=0 f_fakegapps=0
+    local f_sig=0 f_kaorios_2064=0 f_cn_notif=0 f_no_cn_notif=0 f_secure=0 f_gboard=0 f_fakegapps=0
+    local cn_notif_mode="fcm_surgical"
     local build_module=1
 
     while [ $# -gt 0 ]; do
         case "$1" in
             --android) shift; android_ver="${1:-}" ;;
             --api) shift; api_level="${1:-}" ;;
+            --rom-region) shift; rom_region="${1:-global}" ;;
             --device) shift; device_name="${1:-}" ;;
             --version) shift; version_name="${1:-}" ;;
             --work-dir) shift; WORK_DIR="${1:-}" ;;
@@ -99,6 +105,8 @@ main() {
             --kaorios-backend) shift; export KAORIOS_BACKEND_ZIP="${1:-}" ;;
             --fakegapps) f_fakegapps=1; export KAORIOS_FAKEGAPPS=1 ;;
             --cn-notification-fix) f_cn_notif=1 ;;
+            --no-cn-notification-fix) f_no_cn_notif=1 ;;
+            --cn-notification-mode) shift; cn_notif_mode="${1:-fcm_surgical}" ;;
             --disable-secure-flag) f_secure=1 ;;
             --add-gboard) f_gboard=1 ;;
             --no-module) build_module=0 ;;
@@ -114,12 +122,24 @@ main() {
         exit 1
     fi
 
+    # Auto-enable CN Notification & FCM Fix when input ROM region is CN (unless explicitly opted out)
+    rom_region=$(printf "%s" "$rom_region" | tr '[:upper:]' '[:lower:]')
+    if [ "$rom_region" = "cn" ] || [ "$rom_region" = "china" ]; then
+        rom_region="cn"
+        if [ $f_no_cn_notif -eq 0 ] && [ "$cn_notif_mode" != "off" ]; then
+            f_cn_notif=1
+        fi
+    fi
+    if [ "$cn_notif_mode" = "off" ] || [ $f_no_cn_notif -eq 1 ]; then
+        f_cn_notif=0
+    fi
+
     if [ -z "$api_level" ]; then
         api_level=$(default_api_for_android "$android_ver")
     fi
 
     if [ $f_sig -eq 0 ] && [ $f_kaorios_2064 -eq 0 ] && [ $f_cn_notif -eq 0 ] && [ $f_secure -eq 0 ] && [ $f_gboard -eq 0 ] && [ $f_fakegapps -eq 0 ]; then
-        err "No features selected. Pass at least one feature flag (e.g. --disable-signature-verification, --kaorios-2064)."
+        err "No features selected. Pass at least one feature flag (e.g. --disable-signature-verification, --kaorios-2064, --rom-region cn)."
         exit 1
     fi
 
@@ -135,20 +155,26 @@ main() {
     local features_csv=""
     [ $f_sig -eq 1 ] && features_csv="${features_csv:+$features_csv,}disable_signature_verification"
     [ $f_kaorios_2064 -eq 1 ] && features_csv="${features_csv:+$features_csv,}kaorios_toolbox_2064"
-    [ $f_cn_notif -eq 1 ] && features_csv="${features_csv:+$features_csv,}cn_notification_fix"
+    [ $f_cn_notif -eq 1 ] && features_csv="${features_csv:+$features_csv,}cn_notification_fix_${cn_notif_mode}"
     [ $f_secure -eq 1 ] && features_csv="${features_csv:+$features_csv,}disable_secure_flag"
     [ $f_gboard -eq 1 ] && features_csv="${features_csv:+$features_csv,}add_gboard"
     [ $f_fakegapps -eq 1 ] && features_csv="${features_csv:+$features_csv,}fakegapps"
 
     log "===================================================="
-    log "XiaomiOS Framework Patcher (MIUI/HyperOS Android ${android_ver} / API ${api_level})"
+    log "XiaomiOS Framework Patcher (MIUI/HyperOS Android ${android_ver} / API ${api_level} / Region: ${rom_region})"
     log "Device: ${device_name} | ROM: ${version_name}"
     log "Features: ${features_csv}"
     log "===================================================="
 
-    # Determine whether apktool pass is required
+    # Determine whether apktool pass is required upfront
     local need_apktool=0
-    [ $f_sig -eq 1 ] || [ $f_cn_notif -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ] && need_apktool=1
+    local defer_cn_smali=0
+    if [ $f_cn_notif -eq 1 ] && [ "$cn_notif_mode" = "fcm_surgical" ] && [ -f "$WORK_DIR/services.jar" ] && [ -f "$WORK_DIR/miui-services.jar" ]; then
+        defer_cn_smali=1
+    fi
+    if [ $f_sig -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ] || { [ $f_cn_notif -eq 1 ] && [ $defer_cn_smali -eq 0 ]; }; then
+        need_apktool=1
+    fi
     if [ $need_apktool -eq 1 ]; then
         ensure_apktool || exit 1
     fi
@@ -174,13 +200,15 @@ main() {
         rm -rf "$sv_dir"
     fi
 
-    # 3. miui-services.jar (Signature Bypass / CN Notification Fix / Secure Flag / Gboard)
-    if { [ $f_sig -eq 1 ] || [ $f_cn_notif -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ]; } && [ -f "$WORK_DIR/miui-services.jar" ]; then
+    # 3. miui-services.jar (Signature Bypass / Secure Flag / Gboard / or non-deferred CN Notification Fix)
+    if { [ $f_sig -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ] || { [ $f_cn_notif -eq 1 ] && [ $defer_cn_smali -eq 0 ]; }; } && [ -f "$WORK_DIR/miui-services.jar" ]; then
         local ms_dir
         ms_dir=$(decompile_jar "$WORK_DIR/miui-services.jar")
         [ "$android_ver" = "15" ] && python3 "${SCRIPTS_DIR}/patches/invoke_custom_a15.py" --dir "$ms_dir"
         [ $f_sig -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/signature_bypass.py" --target miui-services --dir "$ms_dir" --api "$api_level"
-        [ $f_cn_notif -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/cn_notification_fix.py" --dir "$ms_dir"
+        if [ $f_cn_notif -eq 1 ] && [ $defer_cn_smali -eq 0 ]; then
+            python3 "${SCRIPTS_DIR}/patches/cn_notification_fix.py" --dir "$ms_dir" --mode "$cn_notif_mode"
+        fi
         [ $f_secure -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/disable_secure_flag.py" --target miui-services --dir "$ms_dir"
         [ $f_gboard -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/add_gboard.py" --target miui-services --dir "$ms_dir"
         recompile_jar "$WORK_DIR/miui-services.jar" >/dev/null
@@ -197,7 +225,27 @@ main() {
         rm -rf "$mf_dir"
     fi
 
-    # 5. KaoriosToolbox 2.0.6.4 (or standalone FakeGApps) via hzzmonetvn/Kaorios-Patcher CLI
+    # 5. CN Surgical FCM Notification Fix (biplobsd/fcm_notification_fix v1.5 engine + automatic Smali fallback)
+    if [ $f_cn_notif -eq 1 ] && [ $defer_cn_smali -eq 1 ]; then
+        source "${SCRIPTS_DIR}/core/cn_fcm_fix.sh"
+        if ! apply_cn_fcm_surgical_engine "$api_level" "$android_ver"; then
+            log "Running Smali fallback CN/FCM patcher on miui-services.jar..."
+            ensure_apktool || exit 1
+            local fallback_ms_in="${WORK_DIR}/miui-services_patched.jar"
+            [ ! -f "$fallback_ms_in" ] && fallback_ms_in="${WORK_DIR}/miui-services.jar"
+            local fb_dir
+            fb_dir=$(decompile_jar "$fallback_ms_in")
+            [ "$android_ver" = "15" ] && python3 "${SCRIPTS_DIR}/patches/invoke_custom_a15.py" --dir "$fb_dir"
+            python3 "${SCRIPTS_DIR}/patches/cn_notification_fix.py" --dir "$fb_dir" --mode "fcm_surgical"
+            # Preserve output filename miui-services_patched.jar
+            local fb_out
+            fb_out=$(recompile_jar "$fallback_ms_in")
+            [ "$fb_out" != "${WORK_DIR}/miui-services_patched.jar" ] && mv -f "$fb_out" "${WORK_DIR}/miui-services_patched.jar"
+            rm -rf "$fb_dir"
+        fi
+    fi
+
+    # 6. KaoriosToolbox 2.0.6.4 (or standalone FakeGApps) via hzzmonetvn/Kaorios-Patcher CLI
     local kaorios_mode="none"
     if [ $f_kaorios_2064 -eq 1 ]; then
         [ $f_secure -eq 1 ] && export KAORIOS_DISABLE_SECURE_FLAG=1
@@ -213,10 +261,10 @@ main() {
         java -jar "$KAORIOS_CLI_JAR" fakegapps --services "$sv_in" --out "${WORK_DIR}/services_patched.jar" --api "$api_level" || exit 1
     fi
 
-    # 6. Build universal Magisk/KernelSU/SukiSU/APatch module ZIP
+    # 7. Build universal Magisk/KernelSU/SukiSU/APatch module ZIP
     if [ $build_module -eq 1 ]; then
         create_universal_module "$api_level" "$android_ver" "$device_name" "$version_name" "$kaorios_mode" \
-            "$features_csv" "${WORKFLOW_RUN_ID:-local}" "${WORKFLOW_URL:-}"
+            "$features_csv" "${WORKFLOW_RUN_ID:-local}" "${WORKFLOW_URL:-}" "$f_cn_notif"
     fi
 
     log "✓ All patching tasks finished successfully!"
