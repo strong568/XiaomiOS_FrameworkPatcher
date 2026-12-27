@@ -819,6 +819,107 @@ class TestXiaomiOSPatchers(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 systemui_plugin_mod.patch_decompiled_plugin(empty, mode="header_bar")
 
+    def test_patch_fps_list_90_and_1(self):
+        script = ROOT / "templates" / "fps-list" / "patch_fps_list.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. Standard 120/60 -> 120/90/1/60
+            src = Path(tmp) / "annibale.xml"
+            out = Path(tmp) / "annibale_out.xml"
+            src.write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<features>\n'
+                '    <integer name="smart_fps_value">120</integer>\n'
+                '    <integer-array name="fpsList">\n'
+                '        <item>120</item>\n'
+                '        <item>60</item>\n'
+                '    </integer-array>\n'
+                '</features>\n',
+                encoding="utf-8",
+            )
+            r = subprocess.run(["sh", str(script), str(src), str(out)], check=False)
+            self.assertEqual(r.returncode, 0)
+            patched = out.read_text(encoding="utf-8")
+            self.assertIn(
+                '    <integer-array name="fpsList">\n'
+                '        <item>120</item>\n'
+                '        <item>90</item>\n'
+                '        <item>1</item>\n'
+                '        <item>60</item>\n'
+                '    </integer-array>',
+                patched,
+            )
+
+            # 2. Idempotency (both 90 and 1 already present -> exit 3)
+            out2 = Path(tmp) / "annibale_out2.xml"
+            r2 = subprocess.run(["sh", str(script), str(out), str(out2)], check=False)
+            self.assertEqual(r2.returncode, 3)
+            self.assertFalse(out2.exists())
+
+            # 3. Partial list (already has 90, missing 1)
+            part = Path(tmp) / "part.xml"
+            part_out = Path(tmp) / "part_out.xml"
+            part.write_text(
+                '<features>\n'
+                '    <integer-array name="fpsList">\n'
+                '        <item>120</item>\n'
+                '        <item>90</item>\n'
+                '        <item>60</item>\n'
+                '    </integer-array>\n'
+                '</features>\n',
+                encoding="utf-8",
+            )
+            r3 = subprocess.run(["sh", str(script), str(part), str(part_out)], check=False)
+            self.assertEqual(r3.returncode, 0)
+            ptxt = part_out.read_text(encoding="utf-8")
+            self.assertEqual(ptxt.count("<item>90</item>"), 1)
+            self.assertEqual(ptxt.count("<item>1</item>"), 1)
+
+            # 4. Missing fpsList -> exit 2
+            nofps = Path(tmp) / "nofps.xml"
+            nofps_out = Path(tmp) / "nofps_out.xml"
+            nofps.write_text("<features></features>\n", encoding="utf-8")
+            r4 = subprocess.run(["sh", str(script), str(nofps), str(nofps_out)], check=False)
+            self.assertEqual(r4.returncode, 2)
+            self.assertFalse(nofps_out.exists())
+
+    def test_patch_device_features_disable_ota_validate(self):
+        script = ROOT / "templates" / "fps-list" / "patch_fps_list.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "annibale.xml"
+            src.write_text(
+                '<features>\n'
+                '    <integer-array name="fpsList">\n'
+                '        <item>120</item>\n'
+                '        <item>60</item>\n'
+                '    </integer-array>\n'
+                '    <bool name="support_ota_validate">true</bool>\n'
+                '</features>\n',
+                encoding="utf-8",
+            )
+            # 1. OTA only (leaves fpsList untouched)
+            out_ota = Path(tmp) / "ota_only.xml"
+            r = subprocess.run(["sh", str(script), "--disable-ota-validate", str(src), str(out_ota)], check=False)
+            self.assertEqual(r.returncode, 0)
+            txt = out_ota.read_text(encoding="utf-8")
+            self.assertIn('<bool name="support_ota_validate">false</bool>', txt)
+            self.assertNotIn("<item>90</item>", txt)
+            # Idempotent -> exit 3
+            out_ota2 = Path(tmp) / "ota_only2.xml"
+            r2 = subprocess.run(["sh", str(script), "--disable-ota-validate", str(out_ota), str(out_ota2)], check=False)
+            self.assertEqual(r2.returncode, 3)
+
+            # 2. Both --add-fps-90-1 and --disable-ota-validate
+            out_both = Path(tmp) / "both.xml"
+            r3 = subprocess.run(
+                ["sh", str(script), "--add-fps-90-1", "--disable-ota-validate", str(src), str(out_both)],
+                check=False,
+            )
+            self.assertEqual(r3.returncode, 0)
+            btxt = out_both.read_text(encoding="utf-8")
+            self.assertIn('<bool name="support_ota_validate">false</bool>', btxt)
+            self.assertIn("<item>90</item>", btxt)
+            self.assertIn("<item>1</item>", btxt)
+
 
 if __name__ == "__main__":
     unittest.main()

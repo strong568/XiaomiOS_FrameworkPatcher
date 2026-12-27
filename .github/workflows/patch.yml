@@ -56,6 +56,10 @@ on:
         description: 'Optional Direct/GDrive URL to stock MiuiSystemUIPlugin.apk (for Control Center Clock+Weather+3 buttons header bar)'
         required: false
         type: string
+      device_features_url:
+        description: 'Optional Direct/GDrive URL to stock product/etc/device_features/<codename>.xml (required when add_fps_90_1=true)'
+        required: false
+        type: string
       disable_signature_verification:
         description: 'Signature Verification Bypass (CorePatch)'
         required: false
@@ -136,6 +140,16 @@ on:
         required: false
         default: false
         type: boolean
+      add_fps_90_1:
+        description: 'Add 90 and 1 Hz refresh rates into fpsList (120, 90, 1, 60) — requires device_features_url'
+        required: false
+        default: false
+        type: boolean
+      disable_ota_validate:
+        description: 'Disable OTA device validation (support_ota_validate=false) in device_features XML (default: true; applies when device_features_url is provided)'
+        required: false
+        default: true
+        type: boolean
       kaorios_redivision:
         description: 'Enable DEX redivision for Kaorios 2.0.6.4 (if framework.jar hits 65535 method ceiling)'
         required: false
@@ -184,6 +198,8 @@ jobs:
           MF_URL: ${{ inputs.miui_framework_url }}
           SYSUI_URL: ${{ inputs.miui_systemui_url }}
           PLUGIN_URL: ${{ inputs.miui_systemui_plugin_url }}
+          DF_URL: ${{ inputs.device_features_url }}
+          DEVICE_CODENAME: ${{ inputs.device_codename }}
         run: |
           set -euo pipefail
           mkdir -p work
@@ -191,6 +207,7 @@ jobs:
           download_file() {
             local url="$1"
             local out="$2"
+            local min_sz="${3:-100000}"
             echo "Downloading $out..."
             if echo "$url" | grep -q "drive.google.com"; then
               local fid
@@ -206,7 +223,7 @@ jobs:
             local sz
             sz=$(stat -c %s "$out")
             echo "✓ Downloaded $out (${sz} bytes)"
-            if [ "$sz" -lt 100000 ]; then
+            if [ "$sz" -lt "$min_sz" ]; then
               echo "❌ Error: $out looks too small (${sz} bytes). Check URL."
               exit 1
             fi
@@ -218,6 +235,15 @@ jobs:
           [ -n "$MF_URL" ] && download_file "$MF_URL" "work/miui-framework.jar"
           [ -n "$SYSUI_URL" ] && download_file "$SYSUI_URL" "work/MiuiSystemUI.apk"
           [ -n "$PLUGIN_URL" ] && download_file "$PLUGIN_URL" "work/MiuiSystemUIPlugin.apk"
+          if [ -n "$DF_URL" ]; then
+            DF_NAME=$(basename "${DF_URL%%\?*}")
+            case "$DF_NAME" in
+              *.xml) ;;
+              *) DF_NAME="${DEVICE_CODENAME}.xml" ;;
+            esac
+            download_file "$DF_URL" "work/${DF_NAME}" 1000
+            echo "DF_PATH=$PWD/work/${DF_NAME}" >> "$GITHUB_ENV"
+          fi
 
       - name: Run XiaomiOS Universal Framework Patcher
         run: |
@@ -243,6 +269,15 @@ jobs:
           [ "${{ inputs.disable_secure_flag }}" = "true" ] && ARGS+=(--disable-secure-flag)
           [ "${{ inputs.add_gboard }}" = "true" ] && ARGS+=(--add-gboard)
           [ "${{ inputs.fakegapps }}" = "true" ] && ARGS+=(--fakegapps)
+          [ "${{ inputs.add_fps_90_1 }}" = "true" ] && ARGS+=(--add-fps-90-1)
+          if [ -n "${DF_PATH:-}" ]; then
+            ARGS+=(--device-features "$DF_PATH")
+            if [ "${{ inputs.disable_ota_validate }}" = "true" ]; then
+              ARGS+=(--disable-ota-validate)
+            else
+              ARGS+=(--no-disable-ota-validate)
+            fi
+          fi
           [ "${{ inputs.kaorios_redivision }}" = "true" ] && ARGS+=(--kaorios-redivision)
 
           export WORKFLOW_RUN_ID="${{ github.run_id }}"
@@ -258,6 +293,7 @@ jobs:
             work/XiaomiOS-FrameworkPatcher-*.zip
             work/*_patched.jar
             work/*_patched.apk
+            work/*_patched.xml
             work/build-manifest.json
             work/build.log
           retention-days: 14
@@ -286,6 +322,8 @@ jobs:
             - **MiuiSystemUIPlugin Mode:** `${{ inputs.systemui_plugin_mode }}`
             - **Allow All Rotations:** ${{ inputs.allow_all_rotations }}
             - **Auto Brightness Min:** ${{ inputs.auto_brightness_min }}
+            - **Add Refresh Rate 90/1 Hz (`fpsList`):** ${{ inputs.add_fps_90_1 }}
+            - **Disable OTA Validate (`support_ota_validate`):** ${{ inputs.disable_ota_validate }}
             - **SettingsHelper:** ${{ inputs.add_settings_helper }}
             - **Disable Secure Flag:** ${{ inputs.disable_secure_flag }}
             - **Add Gboard / Enhanced Keyboard:** ${{ inputs.add_gboard }}

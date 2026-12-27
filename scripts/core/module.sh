@@ -51,6 +51,12 @@ EOF
         cp "${WORK_DIR}/MiuiSystemUIPlugin_patched.apk" "$build_dir/system/system_ext/priv-app/MiuiSystemUIPlugin/MiuiSystemUIPlugin.apk"
         log "  • Bundled patched MiuiSystemUIPlugin.apk (Control Center Header Bar)"
     fi
+    if [ -f "${WORK_DIR}/device_features_patched.xml" ]; then
+        local df_name="${DEVICE_FEATURES_BASENAME:-${device_name}.xml}"
+        mkdir -p "$build_dir/system/product/etc/device_features"
+        cp "${WORK_DIR}/device_features_patched.xml" "$build_dir/system/product/etc/device_features/${df_name}"
+        log "  • Bundled patched device_features/${df_name}"
+    fi
 
     # Remove empty framework directories so we don't mount empty dirs
     rmdir "$build_dir/system/system_ext/framework" 2>/dev/null || true

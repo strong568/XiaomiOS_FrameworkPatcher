@@ -58,6 +58,10 @@ Feature Flags:
   --systemui-plugin-mode <mode>     MiuiSystemUIPlugin.apk mod: none (default) or header_bar (Clock+Weather+↻/⏻/⚙)
   --allow-all-rotations             Enable 360°/180° screen rotation via Settings.System allow_all_rotations (framework + services)
   --auto-brightness-min             Configure minimum auto-brightness floor via auto_brightnes_min_value (services + auto SettingsHelper)
+  --add-fps-90-1                    Add 90 and 1 Hz refresh rates into fpsList (120, 90, 1, 60) — requires --device-features <xml>
+  --disable-ota-validate            Disable support_ota_validate in device_features XML (default: enabled when --device-features is passed)
+  --no-disable-ota-validate         Keep support_ota_validate untouched in device_features XML
+  --device-features <xml>           Stock product/etc/device_features/<codename>.xml to patch (required for --add-fps-90-1)
   --add-settings-helper             Inject SettingsHelper & CustomUpdater library into framework.jar
   --disable-secure-flag             Allow screenshots/recording in secure apps (services + miui-services)
   --add-gboard                      Enable Gboard & Enhanced Keyboard support (miui-services + miui-framework)
@@ -120,10 +124,10 @@ main() {
     local rom_region="global"
     local device_name=""
     local version_name=""
-    local fw_jar="" sv_jar="" miui_sv_jar="" miui_fw_jar="" sysui_apk="" plugin_apk=""
+    local fw_jar="" sv_jar="" miui_sv_jar="" miui_fw_jar="" sysui_apk="" plugin_apk="" device_features_xml=""
 
     local f_sig=0 f_kaorios_109=0 f_kaorios_2064=0 f_cn_notif=0 f_no_cn_notif=0
-    local f_theme_reset=0 f_epm=0 f_rotations=0 f_abm=0 f_settings_helper=0 f_secure=0 f_gboard=0 f_fakegapps=0
+    local f_theme_reset=0 f_epm=0 f_rotations=0 f_abm=0 f_fps_90_1=0 f_disable_ota=1 f_disable_ota_explicit=0 f_settings_helper=0 f_secure=0 f_gboard=0 f_fakegapps=0
     local cn_notif_mode="fcm_surgical"
     local plugin_mode="none"
     local build_module=1
@@ -142,6 +146,7 @@ main() {
             --miui-framework) shift; miui_fw_jar="${1:-}" ;;
             --miui-systemui) shift; sysui_apk="${1:-}" ;;
             --miui-systemui-plugin) shift; plugin_apk="${1:-}" ;;
+            --device-features) shift; device_features_xml="${1:-}" ;;
             --disable-signature-verification) f_sig=1 ;;
             --kaorios|--kaorios-version)
                 shift
@@ -177,6 +182,9 @@ main() {
                 ;;
             --allow-all-rotations) f_rotations=1 ;;
             --auto-brightness-min|--automatic-brightness-min) f_abm=1; f_settings_helper=1 ;;
+            --add-fps-90-1|--fps-90-1) f_fps_90_1=1 ;;
+            --disable-ota-validate) f_disable_ota=1; f_disable_ota_explicit=1 ;;
+            --no-disable-ota-validate) f_disable_ota=0; f_disable_ota_explicit=0 ;;
             --add-settings-helper|--settings-helper) f_settings_helper=1 ;;
             --disable-secure-flag) f_secure=1 ;;
             --add-gboard) f_gboard=1 ;;
@@ -210,8 +218,8 @@ main() {
         f_cn_notif=0
     fi
 
-    if [ $f_sig -eq 0 ] && [ $f_kaorios_109 -eq 0 ] && [ $f_kaorios_2064 -eq 0 ] && [ $f_cn_notif -eq 0 ] && [ $f_theme_reset -eq 0 ] && [ $f_epm -eq 0 ] && [ "$plugin_mode" = "none" ] && [ $f_rotations -eq 0 ] && [ $f_abm -eq 0 ] && [ $f_settings_helper -eq 0 ] && [ $f_secure -eq 0 ] && [ $f_gboard -eq 0 ] && [ $f_fakegapps -eq 0 ]; then
-        err "No features selected. Pass at least one feature flag (e.g. --disable-signature-verification, --kaorios 2.0.6.4, --kaorios 1.0.9, --fix-theme-reset, --systemui-plugin-mode header_bar, --rom-region cn)."
+    if [ $f_sig -eq 0 ] && [ $f_kaorios_109 -eq 0 ] && [ $f_kaorios_2064 -eq 0 ] && [ $f_cn_notif -eq 0 ] && [ $f_theme_reset -eq 0 ] && [ $f_epm -eq 0 ] && [ "$plugin_mode" = "none" ] && [ $f_rotations -eq 0 ] && [ $f_abm -eq 0 ] && [ $f_fps_90_1 -eq 0 ] && [ $f_disable_ota_explicit -eq 0 ] && [ -z "$device_features_xml" ] && [ $f_settings_helper -eq 0 ] && [ $f_secure -eq 0 ] && [ $f_gboard -eq 0 ] && [ $f_fakegapps -eq 0 ]; then
+        err "No features selected. Pass at least one feature flag (e.g. --disable-signature-verification, --kaorios 2.0.6.4, --kaorios 1.0.9, --fix-theme-reset, --systemui-plugin-mode header_bar, --device-features <xml>, --rom-region cn)."
         exit 1
     fi
 
@@ -225,6 +233,12 @@ main() {
     [ -n "$miui_fw_jar" ] && [ "$(realpath "$miui_fw_jar")" != "$(realpath -m "$WORK_DIR/miui-framework.jar")" ] && cp "$miui_fw_jar" "$WORK_DIR/miui-framework.jar"
     [ -n "$sysui_apk" ] && [ "$(realpath "$sysui_apk")" != "$(realpath -m "$WORK_DIR/MiuiSystemUI.apk")" ] && cp "$sysui_apk" "$WORK_DIR/MiuiSystemUI.apk"
     [ -n "$plugin_apk" ] && [ "$(realpath "$plugin_apk")" != "$(realpath -m "$WORK_DIR/MiuiSystemUIPlugin.apk")" ] && cp "$plugin_apk" "$WORK_DIR/MiuiSystemUIPlugin.apk"
+    if [ -n "$device_features_xml" ]; then
+        [ -f "$device_features_xml" ] || { err "device_features XML not found: $device_features_xml"; exit 1; }
+        export DEVICE_FEATURES_BASENAME
+        DEVICE_FEATURES_BASENAME=$(basename "$device_features_xml")
+        [ "$(realpath "$device_features_xml")" != "$(realpath -m "$WORK_DIR/device_features.xml")" ] && cp "$device_features_xml" "$WORK_DIR/device_features.xml"
+    fi
 
     # Auto-detect Android version & API level from input JAR DEX markers when --android auto
     if [ "$android_ver" = "auto" ]; then
@@ -263,6 +277,11 @@ main() {
         exit 1
     fi
 
+    if { [ $f_fps_90_1 -eq 1 ] || [ $f_disable_ota_explicit -eq 1 ]; } && [ ! -f "$WORK_DIR/device_features.xml" ]; then
+        err "--add-fps-90-1 / --disable-ota-validate requires device_features XML in $WORK_DIR (pass --device-features <codename>.xml or device_features_url)"
+        exit 1
+    fi
+
     local features_csv=""
     [ $f_sig -eq 1 ] && features_csv="${features_csv:+$features_csv,}disable_signature_verification"
     [ $f_kaorios_109 -eq 1 ] && features_csv="${features_csv:+$features_csv,}kaorios_toolbox_109"
@@ -273,6 +292,8 @@ main() {
     [ "$plugin_mode" != "none" ] && features_csv="${features_csv:+$features_csv,}systemui_plugin_${plugin_mode}"
     [ $f_rotations -eq 1 ] && features_csv="${features_csv:+$features_csv,}allow_all_rotations"
     [ $f_abm -eq 1 ] && features_csv="${features_csv:+$features_csv,}auto_brightness_min"
+    [ $f_fps_90_1 -eq 1 ] && features_csv="${features_csv:+$features_csv,}add_fps_90_1"
+    [ -f "$WORK_DIR/device_features.xml" ] && [ $f_disable_ota -eq 1 ] && features_csv="${features_csv:+$features_csv,}disable_ota_validate"
     [ $f_settings_helper -eq 1 ] && features_csv="${features_csv:+$features_csv,}settings_helper"
     [ $f_secure -eq 1 ] && features_csv="${features_csv:+$features_csv,}disable_secure_flag"
     [ $f_gboard -eq 1 ] && features_csv="${features_csv:+$features_csv,}add_gboard"
@@ -409,10 +430,30 @@ main() {
         java -jar "$KAORIOS_CLI_JAR" fakegapps --services "$sv_in" --out "${WORK_DIR}/services_patched.jar" --api "$api_level" || exit 1
     fi
 
+    # 6b. Optional build-time device_features XML patch (fpsList +90/+1 Hz and/or disable support_ota_validate)
+    if [ -f "$WORK_DIR/device_features.xml" ]; then
+        local df_args=()
+        [ $f_fps_90_1 -eq 1 ] && df_args+=(--add-fps-90-1)
+        [ $f_disable_ota -eq 1 ] && df_args+=(--disable-ota-validate)
+        if [ ${#df_args[@]} -gt 0 ]; then
+            set +e
+            sh "${PROJECT_ROOT}/templates/fps-list/patch_fps_list.sh" "${df_args[@]}" "$WORK_DIR/device_features.xml" "$WORK_DIR/device_features_patched.xml"
+            local df_rc=$?
+            set -e
+            if [ "$df_rc" -eq 0 ]; then
+                log "✓ Patched device_features XML (${df_args[*]})"
+            elif [ "$df_rc" -eq 3 ]; then
+                log "• device_features XML already patched (${df_args[*]})"
+            else
+                warn "device_features XML patch skipped (exit code $df_rc)"
+            fi
+        fi
+    fi
+
     # 7. Build universal Magisk/KernelSU/SukiSU/APatch module ZIP
     if [ $build_module -eq 1 ]; then
         create_universal_module "$api_level" "$android_ver" "$device_name" "$version_name" "$kaorios_mode" \
-            "$features_csv" "${WORKFLOW_RUN_ID:-local}" "${WORKFLOW_URL:-}" "$f_cn_notif"
+            "$features_csv" "${WORKFLOW_RUN_ID:-local}" "${WORKFLOW_URL:-}" "$f_cn_notif" "$f_fps_90_1"
     fi
 
     log "✓ All patching tasks finished successfully!"

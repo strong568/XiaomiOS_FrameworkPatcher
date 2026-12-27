@@ -44,10 +44,16 @@ for apk in \
   APK_COUNT=$((APK_COUNT + 1))
 done
 
-if [ "$JAR_COUNT" -eq 0 ] && [ "$APK_COUNT" -eq 0 ]; then
-  fail_install "❌ ERROR: No patched framework JARs or SystemUI APKs found in module."
+FPS_COUNT=0
+for df in "$MODPATH/system/product/etc/device_features"/*.xml "$MODPATH/system/vendor/etc/device_features"/*.xml; do
+  [ -f "$df" ] || continue
+  FPS_COUNT=$((FPS_COUNT + 1))
+done
+
+if [ "$JAR_COUNT" -eq 0 ] && [ "$APK_COUNT" -eq 0 ] && [ "$FPS_COUNT" -eq 0 ]; then
+  fail_install "❌ ERROR: No patched framework JARs, SystemUI APKs, or device_features XML found in module."
 fi
-ui_print "✓ Verified $JAR_COUNT patched JAR(s) and $APK_COUNT patched SystemUI APK(s)"
+ui_print "✓ Verified $JAR_COUNT patched JAR(s), $APK_COUNT patched SystemUI APK(s), $FPS_COUNT device_features XML(s)"
 
 # Auto-match real MiuiSystemUIPlugin partition & directory casing on target device
 PLUGIN_SRC="$MODPATH/system/system_ext/priv-app/MiuiSystemUIPlugin/MiuiSystemUIPlugin.apk"
@@ -130,7 +136,9 @@ for _dir in \
   "$MODPATH/system/system_ext/priv-app" \
   "$MODPATH/system/system_ext/app" \
   "$MODPATH/system/product/priv-app" \
-  "$MODPATH/system/product/app"; do
+  "$MODPATH/system/product/app" \
+  "$MODPATH/system/product/etc/device_features" \
+  "$MODPATH/system/vendor/etc/device_features"; do
   if [ -d "$_dir" ]; then
     set_perm_recursive "$_dir" 0 0 0755 0644
     chcon -R u:object_r:system_file:s0 "$_dir" 2>/dev/null || true
