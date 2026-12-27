@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "patches"))
 import add_gboard
 import cn_notification_fix
 import disable_secure_flag
+import fix_theme_reset
 import invoke_custom_a15
 import kaorios_109
 import signature_bypass
@@ -393,6 +394,135 @@ class TestXiaomiOSPatchers(unittest.TestCase):
 
             # Idempotency check
             self.assertEqual(kaorios_109.patch_framework(fw_root, utils_dir), 0)
+
+    def test_fix_theme_reset_all_layers_and_idempotency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. miui-services: ActivityManagerServiceImpl calling DrmBroadcast with non-v4 registers
+            ms_root = Path(tmp) / "ms"
+            ams = ms_root / "smali" / "com" / "android" / "server" / "am" / "ActivityManagerServiceImpl.smali"
+            ams.parent.mkdir(parents=True)
+            ams.write_text(
+                """.class public Lcom/android/server/am/ActivityManagerServiceImpl;
+.method public systemReady()V
+    .locals 12
+    iget-object v11, p0, Lcom/android/server/am/ActivityManagerServiceImpl;->mContext:Landroid/content/Context;
+    invoke-static {v11}, Lmiui/drm/DrmBroadcast;->getInstance(Landroid/content/Context;)Lmiui/drm/DrmBroadcast;
+    move-result-object v9
+    invoke-virtual {v9}, Lmiui/drm/DrmBroadcast;->broadcast()V
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+            self.assertEqual(fix_theme_reset.patch_miui_services(ms_root), 1)
+            ams_text = ams.read_text()
+            self.assertNotIn("DrmBroadcast;->getInstance", ams_text)
+            self.assertNotIn("DrmBroadcast;->broadcast()V", ams_text)
+            self.assertIn("mContext:Landroid/content/Context;", ams_text)
+            self.assertEqual(fix_theme_reset.patch_miui_services(ms_root), 0)
+
+            # 2. miui-framework: DrmBroadcast, ThemeReceiver, ValidateThemeTask, DrmManager
+            mf_root = Path(tmp) / "mf"
+            drm_dir = mf_root / "smali" / "miui" / "drm"
+            drm_dir.mkdir(parents=True)
+
+            drm_bcast = drm_dir / "DrmBroadcast.smali"
+            drm_bcast.write_text(
+                """.class public Lmiui/drm/DrmBroadcast;
+.method public broadcast()V
+    .locals 1
+    const/4 v0, 0x1
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+            receiver = drm_dir / "ThemeReceiver.smali"
+            receiver.write_text(
+                """.class public Lmiui/drm/ThemeReceiver;
+.method public onReceive(Landroid/content/Context;Landroid/content/Intent;)V
+    .locals 1
+    const/4 v0, 0x1
+    return-void
+.end method
+.method private validateTheme(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Z
+    .locals 1
+    const/4 v0, 0x0
+    return v0
+.end method
+""",
+                encoding="utf-8",
+            )
+            vtask = drm_dir / "ThemeReceiver$ValidateThemeTask.smali"
+            vtask.write_text(
+                """.class Lmiui/drm/ThemeReceiver$ValidateThemeTask;
+.method protected varargs doInBackground([Ljava/lang/Void;)Ljava/lang/Void;
+    .locals 1
+    invoke-virtual {p0}, Ljava/lang/Object;->toString()Ljava/lang/String;
+    const/4 v0, 0x0
+    return-object v0
+.end method
+""",
+                encoding="utf-8",
+            )
+            drm_mgr = drm_dir / "DrmManager.smali"
+            drm_mgr.write_text(
+                """.class public Lmiui/drm/DrmManager;
+.method public static isLegal(Landroid/content/Context;Ljava/io/File;Ljava/io/File;)Lmiui/drm/DrmManager$DrmResult;
+    .locals 1
+    const/4 v0, 0x0
+    return-object v0
+.end method
+.method public static isLegal(Landroid/content/Context;Ljava/lang/String;Ljava/io/File;)Lmiui/drm/DrmManager$DrmResult;
+    .locals 1
+    const/4 v0, 0x0
+    return-object v0
+.end method
+.method public static isPermanentRights(Ljava/io/File;)Z
+    .locals 1
+    const/4 v0, 0x0
+    return v0
+.end method
+""",
+                encoding="utf-8",
+            )
+
+            # 1 (DrmBroadcast) + 2 (ThemeReceiver) + 1 (ValidateThemeTask) + 2 (isLegal) + 1 (isPermanentRights) = 7
+            self.assertEqual(fix_theme_reset.patch_miui_framework(mf_root), 7)
+            self.assertIn(".locals 0\n\n    return-void", drm_bcast.read_text())
+            self.assertIn("const/4 v0, 0x1", receiver.read_text())
+            self.assertNotIn("toString()", vtask.read_text())
+            self.assertEqual(drm_mgr.read_text().count("DRM_SUCCESS:Lmiui/drm/DrmManager$DrmResult;"), 2)
+            self.assertIn("const/4 v0, 0x1", drm_mgr.read_text())
+            # Idempotency check
+            self.assertEqual(fix_theme_reset.patch_miui_framework(mf_root), 0)
+
+    def test_enhanced_keyboard_unlock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mf_root = Path(tmp) / "mf"
+            ime = mf_root / "smali" / "android" / "inputmethodservice" / "InputMethodServiceInjector.smali"
+            ime.parent.mkdir(parents=True)
+            ime.write_text(
+                """.class public Landroid/inputmethodservice/InputMethodServiceInjector;
+.field private static sIsImeSupport:I
+.method public static isImeSupport(Landroid/content/Context;)Z
+    .locals 1
+    const-string v0, "com.baidu.input_mi"
+    const/4 v0, 0x0
+    return v0
+.end method
+""",
+                encoding="utf-8",
+            )
+            edits = add_gboard.patch_targets(mf_root, add_gboard.MIUI_FRAMEWORK_TARGETS, unlock_enhanced_ime=True)
+            self.assertEqual(edits, 2)
+            text = ime.read_text()
+            self.assertIn("sput v0, Landroid/inputmethodservice/InputMethodServiceInjector;->sIsImeSupport:I", text)
+            self.assertIn("const/4 v0, 0x1", text)
+            # Idempotency
+            self.assertEqual(
+                add_gboard.patch_targets(mf_root, add_gboard.MIUI_FRAMEWORK_TARGETS, unlock_enhanced_ime=True), 0
+            )
 
 
 if __name__ == "__main__":

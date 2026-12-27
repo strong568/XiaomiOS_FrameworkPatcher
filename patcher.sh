@@ -19,10 +19,10 @@ usage() {
 XiaomiOS Framework Patcher — Universal MIUI / HyperOS Android 12–17+
 
 Usage:
-  $0 --android <12..17> --device <codename> --version <rom_version> [OPTIONS]
+  $0 --android <auto|12..17> --device <codename> --version <rom_version> [OPTIONS]
 
 Required:
-  --android <12..17>              Android version (12, 13, 14, 15, 16, 17)
+  --android <auto|12..17>         Android version (auto, 12, 13, 14, 15, 16, 17)
   --device <name>                 Device codename or name (e.g. munch, houji)
   --version <rom_ver>             ROM version string (e.g. OS2.0.100, V14.0.8)
 
@@ -51,8 +51,9 @@ Feature Flags:
   --cn-notification-fix             Enable China MIUI/HyperOS Notification & FCM Fix (auto-enabled when --rom-region cn)
   --no-cn-notification-fix          Explicitly disable CN Notification Fix even when --rom-region cn
   --cn-notification-mode <mode>     fcm_surgical (default: biplobsd v1.5 + WebUI + Smali fallback) or standard
+  --fix-theme-reset                 Fix Xiaomi MIUI/HyperOS Theme & Font Auto-Reset (miui-framework + miui-services)
   --disable-secure-flag             Allow screenshots/recording in secure apps (services + miui-services)
-  --add-gboard                      Enable Gboard IME support on China ROMs (miui-services + miui-framework)
+  --add-gboard                      Enable Gboard & Enhanced Keyboard support (miui-services + miui-framework)
   --no-module                       Only output patched JARs (skip Magisk/KSU module ZIP)
 EOF
 }
@@ -66,10 +67,44 @@ default_api_for_android() {
         16) echo "36" ;;
         17) echo "37" ;;
         *)
-            err "Unsupported --android version: $1 (supported: 12, 13, 14, 15, 16, 17)"
+            err "Unsupported --android version: $1 (supported: auto, 12, 13, 14, 15, 16, 17)"
             return 1
             ;;
     esac
+}
+
+detect_android_from_jars() {
+    local work_dir="$1"
+    python3 - "$work_dir" <<'PY'
+import sys, zipfile
+from pathlib import Path
+
+work = Path(sys.argv[1])
+markers = (
+    (b"CINNAMON_BUN", "17", "37"),
+    (b"BAKLAVA", "16", "36"),
+    (b"VANILLA_ICE_CREAM", "15", "35"),
+    (b"UPSIDE_DOWN_CAKE", "14", "34"),
+    (b"TIRAMISU", "13", "33"),
+    (b"S_V2", "12", "32"),
+)
+for name in ("framework.jar", "services.jar", "miui-services.jar", "miui-framework.jar"):
+    p = work / name
+    if not p.is_file():
+        continue
+    try:
+        with zipfile.ZipFile(p, "r") as z:
+            dex_names = [n for n in z.namelist() if n.startswith("classes") and n.endswith(".dex")]
+            for dn in dex_names:
+                data = z.read(dn)
+                for marker, aver, api in markers:
+                    if marker in data:
+                        print(f"{aver} {api}")
+                        raise SystemExit(0)
+    except Exception:
+        pass
+raise SystemExit(1)
+PY
 }
 
 main() {
@@ -80,7 +115,7 @@ main() {
     local version_name=""
     local fw_jar="" sv_jar="" miui_sv_jar="" miui_fw_jar=""
 
-    local f_sig=0 f_kaorios_109=0 f_kaorios_2064=0 f_cn_notif=0 f_no_cn_notif=0 f_secure=0 f_gboard=0 f_fakegapps=0
+    local f_sig=0 f_kaorios_109=0 f_kaorios_2064=0 f_cn_notif=0 f_no_cn_notif=0 f_theme_reset=0 f_secure=0 f_gboard=0 f_fakegapps=0
     local cn_notif_mode="fcm_surgical"
     local build_module=1
 
@@ -119,6 +154,7 @@ main() {
             --cn-notification-fix) f_cn_notif=1 ;;
             --no-cn-notification-fix) f_no_cn_notif=1 ;;
             --cn-notification-mode) shift; cn_notif_mode="${1:-fcm_surgical}" ;;
+            --fix-theme-reset|--theme-reset-fix|--disable-theme-reset) f_theme_reset=1 ;;
             --disable-secure-flag) f_secure=1 ;;
             --add-gboard) f_gboard=1 ;;
             --no-module) build_module=0 ;;
@@ -151,12 +187,8 @@ main() {
         f_cn_notif=0
     fi
 
-    if [ -z "$api_level" ]; then
-        api_level=$(default_api_for_android "$android_ver")
-    fi
-
-    if [ $f_sig -eq 0 ] && [ $f_kaorios_109 -eq 0 ] && [ $f_kaorios_2064 -eq 0 ] && [ $f_cn_notif -eq 0 ] && [ $f_secure -eq 0 ] && [ $f_gboard -eq 0 ] && [ $f_fakegapps -eq 0 ]; then
-        err "No features selected. Pass at least one feature flag (e.g. --disable-signature-verification, --kaorios 2.0.6.4, --kaorios 1.0.9, --rom-region cn)."
+    if [ $f_sig -eq 0 ] && [ $f_kaorios_109 -eq 0 ] && [ $f_kaorios_2064 -eq 0 ] && [ $f_cn_notif -eq 0 ] && [ $f_theme_reset -eq 0 ] && [ $f_secure -eq 0 ] && [ $f_gboard -eq 0 ] && [ $f_fakegapps -eq 0 ]; then
+        err "No features selected. Pass at least one feature flag (e.g. --disable-signature-verification, --kaorios 2.0.6.4, --kaorios 1.0.9, --fix-theme-reset, --rom-region cn)."
         exit 1
     fi
 
@@ -169,6 +201,23 @@ main() {
     [ -n "$miui_sv_jar" ] && [ "$(realpath "$miui_sv_jar")" != "$(realpath -m "$WORK_DIR/miui-services.jar")" ] && cp "$miui_sv_jar" "$WORK_DIR/miui-services.jar"
     [ -n "$miui_fw_jar" ] && [ "$(realpath "$miui_fw_jar")" != "$(realpath -m "$WORK_DIR/miui-framework.jar")" ] && cp "$miui_fw_jar" "$WORK_DIR/miui-framework.jar"
 
+    # Auto-detect Android version & API level from input JAR DEX markers when --android auto
+    if [ "$android_ver" = "auto" ]; then
+        local detected
+        if detected=$(detect_android_from_jars "$WORK_DIR"); then
+            android_ver="${detected%% *}"
+            [ -z "$api_level" ] && api_level="${detected##* }"
+            log "✓ Auto-detected Android ${android_ver} (API ${api_level}) from input JARs"
+        else
+            err "Could not auto-detect Android version from JARs in $WORK_DIR. Please specify --android <12..17> explicitly."
+            exit 1
+        fi
+    fi
+
+    if [ -z "$api_level" ]; then
+        api_level=$(default_api_for_android "$android_ver")
+    fi
+
     if [ $f_kaorios_109 -eq 1 ] && [ ! -f "$WORK_DIR/framework.jar" ]; then
         err "Kaorios Toolbox 1.0.9 requires framework.jar in $WORK_DIR"
         exit 1
@@ -179,6 +228,7 @@ main() {
     [ $f_kaorios_109 -eq 1 ] && features_csv="${features_csv:+$features_csv,}kaorios_toolbox_109"
     [ $f_kaorios_2064 -eq 1 ] && features_csv="${features_csv:+$features_csv,}kaorios_toolbox_2064"
     [ $f_cn_notif -eq 1 ] && features_csv="${features_csv:+$features_csv,}cn_notification_fix_${cn_notif_mode}"
+    [ $f_theme_reset -eq 1 ] && features_csv="${features_csv:+$features_csv,}fix_theme_reset"
     [ $f_secure -eq 1 ] && features_csv="${features_csv:+$features_csv,}disable_secure_flag"
     [ $f_gboard -eq 1 ] && features_csv="${features_csv:+$features_csv,}add_gboard"
     [ $f_fakegapps -eq 1 ] && features_csv="${features_csv:+$features_csv,}fakegapps"
@@ -195,7 +245,7 @@ main() {
     if [ $f_cn_notif -eq 1 ] && [ "$cn_notif_mode" = "fcm_surgical" ] && [ -f "$WORK_DIR/services.jar" ] && [ -f "$WORK_DIR/miui-services.jar" ]; then
         defer_cn_smali=1
     fi
-    if [ $f_sig -eq 1 ] || [ $f_kaorios_109 -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ] || { [ $f_cn_notif -eq 1 ] && [ $defer_cn_smali -eq 0 ]; }; then
+    if [ $f_sig -eq 1 ] || [ $f_kaorios_109 -eq 1 ] || [ $f_theme_reset -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ] || { [ $f_cn_notif -eq 1 ] && [ $defer_cn_smali -eq 0 ]; }; then
         need_apktool=1
     fi
     if [ $need_apktool -eq 1 ]; then
@@ -224,12 +274,13 @@ main() {
         rm -rf "$sv_dir"
     fi
 
-    # 3. miui-services.jar (Signature Bypass / Secure Flag / Gboard / or non-deferred CN Notification Fix)
-    if { [ $f_sig -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ] || { [ $f_cn_notif -eq 1 ] && [ $defer_cn_smali -eq 0 ]; }; } && [ -f "$WORK_DIR/miui-services.jar" ]; then
+    # 3. miui-services.jar (Signature Bypass / Theme Reset Fix / Secure Flag / Gboard / or non-deferred CN Notification Fix)
+    if { [ $f_sig -eq 1 ] || [ $f_theme_reset -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ] || { [ $f_cn_notif -eq 1 ] && [ $defer_cn_smali -eq 0 ]; }; } && [ -f "$WORK_DIR/miui-services.jar" ]; then
         local ms_dir
         ms_dir=$(decompile_jar "$WORK_DIR/miui-services.jar")
         [ "$android_ver" = "15" ] && python3 "${SCRIPTS_DIR}/patches/invoke_custom_a15.py" --dir "$ms_dir"
         [ $f_sig -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/signature_bypass.py" --target miui-services --dir "$ms_dir" --api "$api_level"
+        [ $f_theme_reset -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/fix_theme_reset.py" --target miui-services --dir "$ms_dir"
         if [ $f_cn_notif -eq 1 ] && [ $defer_cn_smali -eq 0 ]; then
             python3 "${SCRIPTS_DIR}/patches/cn_notification_fix.py" --dir "$ms_dir" --mode "$cn_notif_mode"
         fi
@@ -239,12 +290,13 @@ main() {
         rm -rf "$ms_dir"
     fi
 
-    # 4. miui-framework.jar (Gboard)
-    if [ $f_gboard -eq 1 ] && [ -f "$WORK_DIR/miui-framework.jar" ]; then
+    # 4. miui-framework.jar (Theme Reset Fix / Gboard + Enhanced Keyboard)
+    if { [ $f_theme_reset -eq 1 ] || [ $f_gboard -eq 1 ]; } && [ -f "$WORK_DIR/miui-framework.jar" ]; then
         local mf_dir
         mf_dir=$(decompile_jar "$WORK_DIR/miui-framework.jar")
         [ "$android_ver" = "15" ] && python3 "${SCRIPTS_DIR}/patches/invoke_custom_a15.py" --dir "$mf_dir"
-        python3 "${SCRIPTS_DIR}/patches/add_gboard.py" --target miui-framework --dir "$mf_dir"
+        [ $f_theme_reset -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/fix_theme_reset.py" --target miui-framework --dir "$mf_dir"
+        [ $f_gboard -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/add_gboard.py" --target miui-framework --dir "$mf_dir"
         recompile_jar "$WORK_DIR/miui-framework.jar" >/dev/null
         rm -rf "$mf_dir"
     fi

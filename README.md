@@ -10,22 +10,23 @@ Bộ công cụ tự động patch framework hợp nhất dành cho **mọi phi�
 | **Kaorios Toolbox 2.0.6.4 (Mới nhất)** | A12 – A17+ | `framework.jar`, `services.jar` | Play Integrity Fix, KeyMint / StrongBox / Leaf Attestation, 4-ABI `libkaoripif.so` (16 KB aligned), `sepolicy.rule`, HMA / HideDev / SpoofInstaller — chạy qua engine [`hzzmonetvn/Kaorios-Patcher`](https://github.com/hzzmonetvn/Kaorios-Patcher) & kiểm chứng `verify` trước khi đóng module |
 | **Kaorios Toolbox 1.0.9 (Legacy)** | A12 – A17+ | `framework.jar` | Bản cổ điển gọn nhẹ (chỉ cần `framework.jar`): chèn 361 class `com/android/internal/util/kaorios`, vá 4 hook (`ApplicationPackageManager`, `Instrumentation`, `KeyStore2`, `AndroidKeyStoreSpi`) + đóng gói sẵn `KaoriosToolbox.apk` 1.0.9 & `privapp_whitelist` |
 | **CN Notification & FCM Fix (ROM CN)** | A12 – A17+ | `services.jar`, `miui-services.jar` | Khi đầu vào là ROM nội địa Trung Quốc (`--rom-region cn`), tự động áp dụng **FCM Surgical Engine v1.5** (từ [`biplobsd/fcm_notification_fix`](https://github.com/biplobsd/fcm_notification_fix)): vá động `FcmWakeFilter` + 6 lớp chống tắt tiếng âm báo, mở khóa `GreezeManagerService` / `AurogonFilterManager` GMS shield & giữ nguyên `PolicyManager.CN_MODEL` tiết kiệm pin, nhúng sẵn **WebUI** (KernelSU/APatch/Magisk) + script runtime gỡ tường lửa PowerKeeper `gms_wall`, whitelist Doze/AppOps/cgroup và gửi `GCM_RECONNECT` sau khi khởi động (tự động fallback sang Smali nếu layout ROM cũ hơn) |
+| **Fix Theme & Font Auto-Reset (DRM)** | A12 – A17+ | `miui-framework.jar`, `miui-services.jar` | Sửa triệt để lỗi Xiaomi tự reset theme `.mtz` / font ngoài về mặc định (cả Global & CN): gỡ lệnh gọi `DrmBroadcast` trong `ActivityManagerServiceImpl`, vô hiệu hóa `DrmBroadcast.broadcast()`, `ThemeReceiver.onReceive()` & `ValidateThemeTask.doInBackground()`, đồng thời ép `DrmManager.isLegal()` → `DRM_SUCCESS` & `isPermanentRights()` → `true` (không xóa class nên không gây `NoClassDefFoundError`) |
 | **Disable Secure Flag** | A12 – A17+ | `services.jar`, `miui-services.jar` | Cho phép chụp ảnh / quay màn hình trong ứng dụng chặn bảo mật |
-| **Add Gboard Support** | A12 – A17+ | `miui-services.jar`, `miui-framework.jar` | Thay thế bàn phím Baidu mặc định trên ROM CN bằng Gboard |
+| **Add Gboard & Enhanced Keyboard** | A12 – A17+ | `miui-services.jar`, `miui-framework.jar` | Thay thế bàn phím Baidu mặc định trên ROM CN bằng Gboard + mở khóa `InputMethodServiceInjector.isImeSupport` (bật thanh nâng bàn phím / clipboard cho Gboard & IME bên thứ 3) |
 | **FakeGApps (microG)** | A12 – A17+ | `services.jar` | Patch chữ ký riêng cho người dùng microG (tùy chọn bật thủ công) |
 
 ## Cách sử dụng
 
 ### 1. Chạy qua GitHub Actions (Khuyên dùng — không cần cài đặt)
 1. Vào tab **Actions** → chọn **XiaomiOS Universal Framework Patcher (MIUI / HyperOS A12+)** → **Run workflow**.
-2. Chọn `android_version` (`12` .. `17`), `rom_region` (`cn` cho ROM Trung Quốc / `global` cho ROM Quốc tế), `kaorios_version` (`2.0.6.4` mới nhất / `1.0.9` legacy / `none`), `cn_notification_mode` (`fcm_surgical` khuyên dùng / `standard` / `off`), nhập `device_codename`, `rom_version` và link tải các file `.jar` (hỗ trợ link trực tiếp hoặc Google Drive).
+2. Chọn `android_version` (`auto` tự nhận diện từ DEX hoặc chọn tay `12` .. `17`), `rom_region` (`cn` cho ROM Trung Quốc / `global` cho ROM Quốc tế), `kaorios_version` (`2.0.6.4` mới nhất / `1.0.9` legacy / `none`), `cn_notification_mode` (`fcm_surgical` khuyên dùng / `standard` / `off`), bật `fix_theme_reset`, nhập `device_codename`, `rom_version` và link tải các file `.jar` (hỗ trợ link trực tiếp hoặc Google Drive).
 3. Tích chọn các tính năng cần dùng → chờ build xong và tải file `XiaomiOS-FrameworkPatcher-*.zip` tại **Releases** hoặc **Artifacts**.
 
 ### 2. Chạy dòng lệnh (Linux / WSL / macOS)
 ```bash
-# Ví dụ dùng Kaorios Toolbox 2.0.6.4 + CN FCM Surgical Fix:
+# Ví dụ dùng Kaorios Toolbox 2.0.6.4 + CN FCM Surgical Fix + Fix Theme Auto-Reset:
 ./patcher.sh \
-  --android 16 \
+  --android auto \
   --rom-region cn \
   --cn-notification-mode fcm_surgical \
   --device munch \
@@ -34,17 +35,19 @@ Bộ công cụ tự động patch framework hợp nhất dành cho **mọi phi�
   --disable-signature-verification \
   --kaorios 2.0.6.4 \
   --kaorios-apk-variant miuix \
+  --fix-theme-reset \
   --disable-secure-flag
 
-# Hoặc dùng Kaorios Toolbox 1.0.9 (Legacy):
+# Hoặc dùng Kaorios Toolbox 1.0.9 (Legacy) + Fix Theme Auto-Reset:
 ./patcher.sh \
-  --android 15 \
+  --android auto \
   --rom-region cn \
   --device munch \
   --version OS2.0.100 \
   --work-dir ./work \
   --disable-signature-verification \
-  --kaorios 1.0.9
+  --kaorios 1.0.9 \
+  --fix-theme-reset
 ```
 
 - Khi `--rom-region cn` được chọn, **CN Notification & FCM Fix** tự động bật ở chế độ `fcm_surgical` (trừ khi truyền `--cn-notification-mode off` hoặc `--no-cn-notification-fix`).

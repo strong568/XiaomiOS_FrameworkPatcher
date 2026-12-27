@@ -4,11 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       android_version:
-        description: 'Android version (MIUI 13/14 = A12/A13, HyperOS 1/2/3/4 = A14/A15/A16/A17)'
+        description: 'Android version (auto = detect from JAR DEX; MIUI 13/14 = A12/A13, HyperOS 1/2/3/4 = A14/A15/A16/A17)'
         required: true
-        default: '16'
+        default: 'auto'
         type: choice
         options:
+          - 'auto'
           - '12'
           - '13'
           - '14'
@@ -40,11 +41,11 @@ on:
         required: false
         type: string
       miui_services_url:
-        description: 'Direct/GDrive URL to miui-services.jar (required for CN Notification/FCM Fix, MIUI Signature Bypass, Secure Flag, Gboard)'
+        description: 'Direct/GDrive URL to miui-services.jar (required for CN Notification/FCM Fix, Theme Reset Fix, MIUI Signature Bypass, Secure Flag, Gboard)'
         required: false
         type: string
       miui_framework_url:
-        description: 'Direct/GDrive URL to miui-framework.jar (required only for Add Gboard)'
+        description: 'Direct/GDrive URL to miui-framework.jar (required for Fix Theme Auto-Reset or Add Gboard / Enhanced Keyboard)'
         required: false
         type: string
       disable_signature_verification:
@@ -79,13 +80,18 @@ on:
           - 'fcm_surgical'
           - 'standard'
           - 'off'
+      fix_theme_reset:
+        description: 'Fix Xiaomi Theme & Font Auto-Reset (neutralizes DrmBroadcast/ThemeReceiver + forces DrmManager.isLegal = DRM_SUCCESS)'
+        required: false
+        default: true
+        type: boolean
       disable_secure_flag:
         description: 'Disable Secure Flag (allow screenshots/screen recording)'
         required: false
         default: false
         type: boolean
       add_gboard:
-        description: 'Add Gboard IME Support (China ROM)'
+        description: 'Add Gboard & Unlock Enhanced Keyboard Support (miui-services + miui-framework)'
         required: false
         default: false
         type: boolean
@@ -188,6 +194,7 @@ jobs:
             --cn-notification-mode "${{ inputs.cn_notification_mode }}"
           )
           [ "${{ inputs.disable_signature_verification }}" = "true" ] && ARGS+=(--disable-signature-verification)
+          [ "${{ inputs.fix_theme_reset }}" = "true" ] && ARGS+=(--fix-theme-reset)
           [ "${{ inputs.disable_secure_flag }}" = "true" ] && ARGS+=(--disable-secure-flag)
           [ "${{ inputs.add_gboard }}" = "true" ] && ARGS+=(--add-gboard)
           [ "${{ inputs.fakegapps }}" = "true" ] && ARGS+=(--fakegapps)
@@ -221,14 +228,15 @@ jobs:
             work/build-manifest.json
           body: |
             **XiaomiOS Framework Patcher (MIUI / HyperOS A12+)**
-            - **Android:** ${{ inputs.android_version }}
+            - **Android:** `${{ inputs.android_version }}`
             - **ROM Region:** `${{ inputs.rom_region }}`
             - **Device:** `${{ inputs.device_codename }}`
             - **ROM Version:** `${{ inputs.rom_version }}`
             - **Signature Bypass:** ${{ inputs.disable_signature_verification }}
             - **Kaorios Toolbox:** `${{ inputs.kaorios_version }}` (APK variant for 2.0.6.4: `${{ inputs.kaorios_apk_variant }}`)
             - **CN Notification / FCM Mode:** `${{ inputs.cn_notification_mode }}` (auto-enabled when `rom_region=cn`)
+            - **Fix Theme & Font Auto-Reset:** ${{ inputs.fix_theme_reset }}
             - **Disable Secure Flag:** ${{ inputs.disable_secure_flag }}
-            - **Add Gboard:** ${{ inputs.add_gboard }}
+            - **Add Gboard / Enhanced Keyboard:** ${{ inputs.add_gboard }}
             - **FakeGApps (microG):** ${{ inputs.fakegapps }}
             - **Workflow:** https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
