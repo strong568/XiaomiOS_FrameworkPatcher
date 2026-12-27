@@ -53,11 +53,11 @@ on:
         required: false
         type: string
       miui_systemui_plugin_url:
-        description: 'Optional Direct/GDrive URL to stock MiuiSystemUIPlugin.apk (for Control Center Clock+Weather+3 buttons header bar)'
+        description: 'Optional URL/GDrive link: stock MiuiSystemUIPlugin.apk (for header_bar) OR custom NothingPlugin_FreeStyle_1.0.zip mirror (empty = default pinned Drive link)'
         required: false
         type: string
       device_features_url:
-        description: 'Optional Direct/GDrive URL to stock product/etc/device_features/<codename>.xml (required when add_fps_90_1=true)'
+        description: 'Optional Direct/GDrive URL to stock product/etc/device_features/<codename>.xml (required when device_features_mode is fps_only or both)'
         required: false
         type: string
       disable_signature_verification:
@@ -65,23 +65,16 @@ on:
         required: false
         default: true
         type: boolean
-      kaorios_version:
-        description: 'Kaorios Toolbox version: 2.0.6.4 (latest, KeyMint/StrongBox + 4-ABI PIF + HMA), 1.0.9 (legacy Smali hooks), or none'
+      kaorios_mode:
+        description: 'Kaorios Toolbox version & APK variant (2.0.6.4 latest / 1.0.9 legacy / none)'
         required: false
-        default: '2.0.6.4'
+        default: '2.0.6.4-miuix'
         type: choice
         options:
-          - '2.0.6.4'
+          - '2.0.6.4-miuix'
+          - '2.0.6.4-standard'
+          - '2.0.6.4-none'
           - '1.0.9'
-          - 'none'
-      kaorios_apk_variant:
-        description: 'Kaorios Toolbox 2.0.6.4 APK variant (ignored for 1.0.9 or none)'
-        required: false
-        default: 'miuix'
-        type: choice
-        options:
-          - 'miuix'
-          - 'standard'
           - 'none'
       cn_notification_mode:
         description: 'CN Notification/FCM mode (auto-runs when rom_region=cn): fcm_surgical (biplobsd v1.5 + WebUI + Smali fallback), standard (CN_MODEL=false), or off'
@@ -97,18 +90,18 @@ on:
         required: false
         default: true
         type: boolean
-      extended_power_menu:
-        description: 'Extended Power Menu reboot(I)V (Reboot/Recovery/Fastboot/FastbootD/Safe Mode — provide miui_systemui_url for 3-Pill UI)'
+      systemui_mod:
+        description: 'MiuiSystemUI.apk mod: none, extended_power_menu (3-Pill UI), hyperos4_mods (HyperHT 6 mods), or both'
         required: false
-        default: false
-        type: boolean
-      hyperos4_systemui_mods:
-        description: 'HyperOS 4 MiuiSystemUI.apk mods (HeaderWeather, DualSignal, NotifAppIcon, mi17 privacy/focus, DataUsage, IME bottom — requires miui_systemui_url)'
-        required: false
-        default: false
-        type: boolean
+        default: 'none'
+        type: choice
+        options:
+          - 'none'
+          - 'extended_power_menu'
+          - 'hyperos4_mods'
+          - 'both'
       systemui_plugin_mode:
-        description: 'MiuiSystemUIPlugin.apk mod: none, auto (NothingPlugin FreeStyle on HyperOS 3+/A15+, else header_bar), nothing_freestyle (HyperOS 3/3.1/4 | A15+), or header_bar (A13+)'
+        description: 'MiuiSystemUIPlugin.apk mod: none, auto (NothingPlugin on HyperOS 3+/A15+, else header_bar), nothing_freestyle (OS3/3.1/4 | A15+), or header_bar (A13+)'
         required: false
         default: 'none'
         type: choice
@@ -117,25 +110,20 @@ on:
           - 'auto'
           - 'nothing_freestyle'
           - 'header_bar'
-      nothing_plugin_url:
-        description: 'Optional override URL/GDrive link for NothingPlugin_FreeStyle_1.0.zip (empty = default pinned link + SHA-256)'
-        required: false
-        type: string
       allow_all_rotations:
         description: 'Allow All Rotations (360°/180° rotation via Settings.System allow_all_rotations)'
         required: false
         default: false
         type: boolean
-      auto_brightness_min:
-        description: 'Auto Brightness Min floor (Settings.System auto_brightnes_min_value; auto-enables SettingsHelper)'
+      settings_helper_mode:
+        description: 'SettingsHelper / Auto Brightness Min (auto_brightness_min automatically includes SettingsHelper)'
         required: false
-        default: false
-        type: boolean
-      add_settings_helper:
-        description: 'Inject SettingsHelper & CustomUpdater library into framework.jar'
-        required: false
-        default: false
-        type: boolean
+        default: 'none'
+        type: choice
+        options:
+          - 'none'
+          - 'settings_helper'
+          - 'auto_brightness_min'
       disable_secure_flag:
         description: 'Disable Secure Flag (allow screenshots/screen recording)'
         required: false
@@ -151,16 +139,16 @@ on:
         required: false
         default: false
         type: boolean
-      add_fps_90_1:
-        description: 'Add 90 and 1 Hz refresh rates into fpsList (120, 90, 1, 60) — requires device_features_url'
+      device_features_mode:
+        description: 'device_features XML patch (when device_features_url is set): ota_off_only (default), both (fps 90/1Hz + OTA off), fps_only, or none'
         required: false
-        default: false
-        type: boolean
-      disable_ota_validate:
-        description: 'Disable OTA device validation (support_ota_validate=false) in device_features XML (default: true; applies when device_features_url is provided)'
-        required: false
-        default: true
-        type: boolean
+        default: 'ota_off_only'
+        type: choice
+        options:
+          - 'ota_off_only'
+          - 'both'
+          - 'fps_only'
+          - 'none'
       kaorios_redivision:
         description: 'Enable DEX redivision for Kaorios 2.0.6.4 (if framework.jar hits 65535 method ceiling)'
         required: false
@@ -209,6 +197,7 @@ jobs:
           MF_URL: ${{ inputs.miui_framework_url }}
           SYSUI_URL: ${{ inputs.miui_systemui_url }}
           PLUGIN_URL: ${{ inputs.miui_systemui_plugin_url }}
+          PLUGIN_MODE: ${{ inputs.systemui_plugin_mode }}
           DF_URL: ${{ inputs.device_features_url }}
           DEVICE_CODENAME: ${{ inputs.device_codename }}
         run: |
@@ -245,7 +234,21 @@ jobs:
           [ -n "$MS_URL" ] && download_file "$MS_URL" "work/miui-services.jar"
           [ -n "$MF_URL" ] && download_file "$MF_URL" "work/miui-framework.jar"
           [ -n "$SYSUI_URL" ] && download_file "$SYSUI_URL" "work/MiuiSystemUI.apk"
-          [ -n "$PLUGIN_URL" ] && download_file "$PLUGIN_URL" "work/MiuiSystemUIPlugin.apk"
+          if [ -n "$PLUGIN_URL" ]; then
+            if [ "$PLUGIN_MODE" = "nothing_freestyle" ]; then
+              echo "NOTHING_ZIP_URL=$PLUGIN_URL" >> "$GITHUB_ENV"
+            elif [ "$PLUGIN_MODE" = "auto" ]; then
+              download_file "$PLUGIN_URL" "work/plugin_input.bin"
+              if unzip -l "work/plugin_input.bin" 2>/dev/null | grep -qE "files/OS[34]/MIUISystemUIPlugin\.apk"; then
+                mv -f "work/plugin_input.bin" "work/NothingPlugin_override.zip"
+                echo "NOTHING_ZIP_URL=$PWD/work/NothingPlugin_override.zip" >> "$GITHUB_ENV"
+              else
+                mv -f "work/plugin_input.bin" "work/MiuiSystemUIPlugin.apk"
+              fi
+            else
+              download_file "$PLUGIN_URL" "work/MiuiSystemUIPlugin.apk"
+            fi
+          fi
           if [ -n "$DF_URL" ]; then
             DF_NAME=$(basename "${DF_URL%%\?*}")
             case "$DF_NAME" in
@@ -260,36 +263,55 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x patcher.sh scripts/core/*.sh
+
+          # Parse kaorios_mode -> version + APK variant
+          case "${{ inputs.kaorios_mode }}" in
+            2.0.6.4-miuix)    K_VER="2.0.6.4"; K_VAR="miuix" ;;
+            2.0.6.4-standard) K_VER="2.0.6.4"; K_VAR="standard" ;;
+            2.0.6.4-none)     K_VER="2.0.6.4"; K_VAR="none" ;;
+            1.0.9)            K_VER="1.0.9";   K_VAR="none" ;;
+            *)                K_VER="none";    K_VAR="none" ;;
+          esac
+
           ARGS=(
             --android "${{ inputs.android_version }}"
             --rom-region "${{ inputs.rom_region }}"
             --device "${{ inputs.device_codename }}"
             --version "${{ inputs.rom_version }}"
             --work-dir "$PWD/work"
-            --kaorios "${{ inputs.kaorios_version }}"
-            --kaorios-apk-variant "${{ inputs.kaorios_apk_variant }}"
+            --kaorios "$K_VER"
+            --kaorios-apk-variant "$K_VAR"
             --cn-notification-mode "${{ inputs.cn_notification_mode }}"
             --systemui-plugin-mode "${{ inputs.systemui_plugin_mode }}"
           )
           [ "${{ inputs.disable_signature_verification }}" = "true" ] && ARGS+=(--disable-signature-verification)
           [ "${{ inputs.fix_theme_reset }}" = "true" ] && ARGS+=(--fix-theme-reset)
-          [ "${{ inputs.extended_power_menu }}" = "true" ] && ARGS+=(--extended-power-menu)
-          [ "${{ inputs.hyperos4_systemui_mods }}" = "true" ] && ARGS+=(--hyperos4-systemui-mods)
-          [ -n "${{ inputs.nothing_plugin_url }}" ] && ARGS+=(--nothing-plugin-zip "${{ inputs.nothing_plugin_url }}")
+
+          case "${{ inputs.systemui_mod }}" in
+            extended_power_menu) ARGS+=(--extended-power-menu) ;;
+            hyperos4_mods)       ARGS+=(--hyperos4-systemui-mods) ;;
+            both)                ARGS+=(--extended-power-menu --hyperos4-systemui-mods) ;;
+          esac
+
+          [ -n "${NOTHING_ZIP_URL:-}" ] && ARGS+=(--nothing-plugin-zip "$NOTHING_ZIP_URL")
           [ "${{ inputs.allow_all_rotations }}" = "true" ] && ARGS+=(--allow-all-rotations)
-          [ "${{ inputs.auto_brightness_min }}" = "true" ] && ARGS+=(--auto-brightness-min)
-          [ "${{ inputs.add_settings_helper }}" = "true" ] && ARGS+=(--add-settings-helper)
+
+          case "${{ inputs.settings_helper_mode }}" in
+            settings_helper)     ARGS+=(--add-settings-helper) ;;
+            auto_brightness_min) ARGS+=(--auto-brightness-min) ;;
+          esac
+
           [ "${{ inputs.disable_secure_flag }}" = "true" ] && ARGS+=(--disable-secure-flag)
           [ "${{ inputs.add_gboard }}" = "true" ] && ARGS+=(--add-gboard)
           [ "${{ inputs.fakegapps }}" = "true" ] && ARGS+=(--fakegapps)
-          [ "${{ inputs.add_fps_90_1 }}" = "true" ] && ARGS+=(--add-fps-90-1)
-          if [ -n "${DF_PATH:-}" ]; then
+
+          if [ -n "${DF_PATH:-}" ] && [ "${{ inputs.device_features_mode }}" != "none" ]; then
             ARGS+=(--device-features "$DF_PATH")
-            if [ "${{ inputs.disable_ota_validate }}" = "true" ]; then
-              ARGS+=(--disable-ota-validate)
-            else
-              ARGS+=(--no-disable-ota-validate)
-            fi
+            case "${{ inputs.device_features_mode }}" in
+              ota_off_only) ARGS+=(--disable-ota-validate) ;;
+              both)         ARGS+=(--add-fps-90-1 --disable-ota-validate) ;;
+              fps_only)     ARGS+=(--add-fps-90-1 --no-disable-ota-validate) ;;
+            esac
           fi
           [ "${{ inputs.kaorios_redivision }}" = "true" ] && ARGS+=(--kaorios-redivision)
 
@@ -328,17 +350,14 @@ jobs:
             - **Device:** `${{ inputs.device_codename }}`
             - **ROM Version:** `${{ inputs.rom_version }}`
             - **Signature Bypass:** ${{ inputs.disable_signature_verification }}
-            - **Kaorios Toolbox:** `${{ inputs.kaorios_version }}` (APK variant for 2.0.6.4: `${{ inputs.kaorios_apk_variant }}`)
+            - **Kaorios Toolbox Mode:** `${{ inputs.kaorios_mode }}`
             - **CN Notification / FCM Mode:** `${{ inputs.cn_notification_mode }}` (auto-enabled when `rom_region=cn`)
             - **Fix Theme & Font Auto-Reset:** ${{ inputs.fix_theme_reset }}
-            - **Extended Power Menu:** ${{ inputs.extended_power_menu }}
-            - **HyperOS 4 MiuiSystemUI Mods:** ${{ inputs.hyperos4_systemui_mods }}
+            - **MiuiSystemUI Mod:** `${{ inputs.systemui_mod }}`
             - **MiuiSystemUIPlugin Mode:** `${{ inputs.systemui_plugin_mode }}`
             - **Allow All Rotations:** ${{ inputs.allow_all_rotations }}
-            - **Auto Brightness Min:** ${{ inputs.auto_brightness_min }}
-            - **Add Refresh Rate 90/1 Hz (`fpsList`):** ${{ inputs.add_fps_90_1 }}
-            - **Disable OTA Validate (`support_ota_validate`):** ${{ inputs.disable_ota_validate }}
-            - **SettingsHelper:** ${{ inputs.add_settings_helper }}
+            - **SettingsHelper / Auto Brightness Min:** `${{ inputs.settings_helper_mode }}`
+            - **device_features XML Mode:** `${{ inputs.device_features_mode }}`
             - **Disable Secure Flag:** ${{ inputs.disable_secure_flag }}
             - **Add Gboard / Enhanced Keyboard:** ${{ inputs.add_gboard }}
             - **FakeGApps (microG):** ${{ inputs.fakegapps }}

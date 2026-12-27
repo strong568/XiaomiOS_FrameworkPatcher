@@ -1056,6 +1056,30 @@ class TestXiaomiOSPatchers(unittest.TestCase):
             with zipfile.ZipFile(out_os4) as zf:
                 self.assertEqual(zf.read("AndroidManifest.xml"), b"os4-manifest")
 
+    def test_workflow_dispatch_inputs_valid(self):
+        import re
+
+        wf = ROOT / ".github" / "workflows" / "patch.yml"
+        text = wf.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        in_inputs = False
+        declared = []
+        for line in lines:
+            if line == "    inputs:":
+                in_inputs = True
+                continue
+            if in_inputs:
+                if line.startswith("jobs:"):
+                    break
+                m = re.match(r"^      ([a-zA-Z0-9_-]+):$", line)
+                if m:
+                    declared.append(m.group(1))
+        self.assertEqual(len(declared), len(set(declared)), "Duplicate workflow_dispatch inputs")
+        self.assertLessEqual(len(declared), 25, f"GitHub Actions limit is 25 inputs, got {len(declared)}")
+        referenced = set(re.findall(r"inputs\.([a-zA-Z0-9_-]+)", text))
+        missing = referenced - set(declared)
+        self.assertEqual(missing, set(), f"Workflow references undeclared inputs: {sorted(missing)}")
+
 
 if __name__ == "__main__":
     unittest.main()
