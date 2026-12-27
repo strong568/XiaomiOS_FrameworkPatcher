@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "patches"))
 import add_gboard
 import cn_notification_fix
 import disable_secure_flag
+import extended_power_menu
 import fix_theme_reset
 import invoke_custom_a15
 import kaorios_109
@@ -523,6 +524,95 @@ class TestXiaomiOSPatchers(unittest.TestCase):
             self.assertEqual(
                 add_gboard.patch_targets(mf_root, add_gboard.MIUI_FRAMEWORK_TARGETS, unlock_enhanced_ime=True), 0
             )
+
+    def test_extended_power_menu_framework_and_services_and_idempotency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. framework.jar IStatusBarService AIDL files (using arbitrary registers)
+            fw_root = Path(tmp) / "fw"
+            sb_dir = fw_root / "smali_classes2" / "com" / "android" / "internal" / "statusbar"
+            sb_dir.mkdir(parents=True)
+            (sb_dir / "IStatusBarService.smali").write_text(
+                ".class public interface abstract Lcom/android/internal/statusbar/IStatusBarService;\n"
+                ".method public abstract reboot(Z)V\n.end method\n",
+                encoding="utf-8",
+            )
+            (sb_dir / "IStatusBarService$Default.smali").write_text(
+                ".class public Lcom/android/internal/statusbar/IStatusBarService$Default;\n"
+                ".method public reboot(Z)V\n    .locals 0\n    return-void\n.end method\n",
+                encoding="utf-8",
+            )
+            (sb_dir / "IStatusBarService$Stub.smali").write_text(
+                """.class public abstract Lcom/android/internal/statusbar/IStatusBarService$Stub;
+.method public onTransact(ILandroid/os/Parcel;Landroid/os/Parcel;I)Z
+    .locals 10
+    invoke-virtual {v9}, Landroid/os/Parcel;->readBoolean()Z
+    move-result v4
+    invoke-virtual {v5, v4}, Lcom/android/internal/statusbar/IStatusBarService$Stub;->reboot(Z)V
+    return v4
+.end method
+""",
+                encoding="utf-8",
+            )
+            (sb_dir / "IStatusBarService$Stub$Proxy.smali").write_text(
+                """.class Lcom/android/internal/statusbar/IStatusBarService$Stub$Proxy;
+.method public reboot(Z)V
+    .locals 2
+    invoke-virtual {v1, p1}, Landroid/os/Parcel;->writeBoolean(Z)V
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+
+            self.assertEqual(extended_power_menu.patch_framework(fw_root), 4)
+            self.assertIn("reboot(I)V", (sb_dir / "IStatusBarService.smali").read_text())
+            self.assertIn("reboot(I)V", (sb_dir / "IStatusBarService$Default.smali").read_text())
+            stub_txt = (sb_dir / "IStatusBarService$Stub.smali").read_text()
+            self.assertIn("Parcel;->readInt()I", stub_txt)
+            self.assertIn("->reboot(I)V", stub_txt)
+            proxy_txt = (sb_dir / "IStatusBarService$Stub$Proxy.smali").read_text()
+            self.assertIn("reboot(I)V", proxy_txt)
+            self.assertIn("Parcel;->writeInt(I)V", proxy_txt)
+            # Idempotency
+            self.assertEqual(extended_power_menu.patch_framework(fw_root), 0)
+
+            # 2. services.jar StatusBarManagerService surgical in-place patch
+            sv_root = Path(tmp) / "sv"
+            sv_dir = sv_root / "smali_classes3" / "com" / "android" / "server" / "statusbar"
+            sv_dir.mkdir(parents=True)
+            sbms = sv_dir / "StatusBarManagerService.smali"
+            sbms.write_text(
+                """.class public Lcom/android/server/statusbar/StatusBarManagerService;
+.method private static final getUiContext()Landroid/content/Context;
+    .locals 1
+    const/4 v0, 0x0
+    return-object v0
+.end method
+.method public reboot(Z)V
+    .locals 2
+    invoke-direct {p0}, Lcom/android/server/statusbar/StatusBarManagerService;->enforceStatusBarService()V
+    invoke-direct {p0}, Lcom/android/server/statusbar/StatusBarManagerService;->enforceValidCallingUser()V
+    invoke-static {v0, v1}, Lcom/android/server/power/ShutdownCheckPoints;->recordCheckPoint(ILjava/lang/String;)V
+    invoke-interface {v0}, Lcom/android/server/notification/NotificationDelegate;->prepareForPossibleShutdown()V
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+
+            self.assertEqual(extended_power_menu.patch_services(sv_root), 3)
+            sbms_txt = sbms.read_text()
+            self.assertIn(".method public reboot(I)V", sbms_txt)
+            self.assertIn('"recovery"', sbms_txt)
+            self.assertIn('"bootloader"', sbms_txt)
+            self.assertIn('"safemode"', sbms_txt)
+            self.assertIn("StatusBarManagerService$XiaomiOSRebootTask;", sbms_txt)
+            self.assertIn("xiaomiosRebootRun(Ljava/lang/String;)V", sbms_txt)
+            task_file = sv_dir / "StatusBarManagerService$XiaomiOSRebootTask.smali"
+            self.assertTrue(task_file.is_file())
+            self.assertIn("xiaomiosRebootRun(Ljava/lang/String;)V", task_file.read_text())
+            # Idempotency
+            self.assertEqual(extended_power_menu.patch_services(sv_root), 0)
 
 
 if __name__ == "__main__":

@@ -85,6 +85,11 @@ on:
         required: false
         default: true
         type: boolean
+      extended_power_menu:
+        description: 'Extended Power Menu reboot(I)V (Safe/Recovery/Fastboot — ONLY enable if using a modded MiuiSystemUI.apk such as HyperHT / Xiaomi.eu)'
+        required: false
+        default: false
+        type: boolean
       disable_secure_flag:
         description: 'Disable Secure Flag (allow screenshots/screen recording)'
         required: false
@@ -195,6 +200,7 @@ jobs:
           )
           [ "${{ inputs.disable_signature_verification }}" = "true" ] && ARGS+=(--disable-signature-verification)
           [ "${{ inputs.fix_theme_reset }}" = "true" ] && ARGS+=(--fix-theme-reset)
+          [ "${{ inputs.extended_power_menu }}" = "true" ] && ARGS+=(--extended-power-menu)
           [ "${{ inputs.disable_secure_flag }}" = "true" ] && ARGS+=(--disable-secure-flag)
           [ "${{ inputs.add_gboard }}" = "true" ] && ARGS+=(--add-gboard)
           [ "${{ inputs.fakegapps }}" = "true" ] && ARGS+=(--fakegapps)
@@ -236,6 +242,7 @@ jobs:
             - **Kaorios Toolbox:** `${{ inputs.kaorios_version }}` (APK variant for 2.0.6.4: `${{ inputs.kaorios_apk_variant }}`)
             - **CN Notification / FCM Mode:** `${{ inputs.cn_notification_mode }}` (auto-enabled when `rom_region=cn`)
             - **Fix Theme & Font Auto-Reset:** ${{ inputs.fix_theme_reset }}
+            - **Extended Power Menu:** ${{ inputs.extended_power_menu }}
             - **Disable Secure Flag:** ${{ inputs.disable_secure_flag }}
             - **Add Gboard / Enhanced Keyboard:** ${{ inputs.add_gboard }}
             - **FakeGApps (microG):** ${{ inputs.fakegapps }}

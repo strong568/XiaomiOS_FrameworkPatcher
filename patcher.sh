@@ -52,6 +52,7 @@ Feature Flags:
   --no-cn-notification-fix          Explicitly disable CN Notification Fix even when --rom-region cn
   --cn-notification-mode <mode>     fcm_surgical (default: biplobsd v1.5 + WebUI + Smali fallback) or standard
   --fix-theme-reset                 Fix Xiaomi MIUI/HyperOS Theme & Font Auto-Reset (miui-framework + miui-services)
+  --extended-power-menu             Extended Power Menu reboot(I)V (framework + services; requires modded MiuiSystemUI)
   --disable-secure-flag             Allow screenshots/recording in secure apps (services + miui-services)
   --add-gboard                      Enable Gboard & Enhanced Keyboard support (miui-services + miui-framework)
   --no-module                       Only output patched JARs (skip Magisk/KSU module ZIP)
@@ -115,7 +116,7 @@ main() {
     local version_name=""
     local fw_jar="" sv_jar="" miui_sv_jar="" miui_fw_jar=""
 
-    local f_sig=0 f_kaorios_109=0 f_kaorios_2064=0 f_cn_notif=0 f_no_cn_notif=0 f_theme_reset=0 f_secure=0 f_gboard=0 f_fakegapps=0
+    local f_sig=0 f_kaorios_109=0 f_kaorios_2064=0 f_cn_notif=0 f_no_cn_notif=0 f_theme_reset=0 f_epm=0 f_secure=0 f_gboard=0 f_fakegapps=0
     local cn_notif_mode="fcm_surgical"
     local build_module=1
 
@@ -155,6 +156,7 @@ main() {
             --no-cn-notification-fix) f_no_cn_notif=1 ;;
             --cn-notification-mode) shift; cn_notif_mode="${1:-fcm_surgical}" ;;
             --fix-theme-reset|--theme-reset-fix|--disable-theme-reset) f_theme_reset=1 ;;
+            --extended-power-menu) f_epm=1 ;;
             --disable-secure-flag) f_secure=1 ;;
             --add-gboard) f_gboard=1 ;;
             --no-module) build_module=0 ;;
@@ -187,7 +189,7 @@ main() {
         f_cn_notif=0
     fi
 
-    if [ $f_sig -eq 0 ] && [ $f_kaorios_109 -eq 0 ] && [ $f_kaorios_2064 -eq 0 ] && [ $f_cn_notif -eq 0 ] && [ $f_theme_reset -eq 0 ] && [ $f_secure -eq 0 ] && [ $f_gboard -eq 0 ] && [ $f_fakegapps -eq 0 ]; then
+    if [ $f_sig -eq 0 ] && [ $f_kaorios_109 -eq 0 ] && [ $f_kaorios_2064 -eq 0 ] && [ $f_cn_notif -eq 0 ] && [ $f_theme_reset -eq 0 ] && [ $f_epm -eq 0 ] && [ $f_secure -eq 0 ] && [ $f_gboard -eq 0 ] && [ $f_fakegapps -eq 0 ]; then
         err "No features selected. Pass at least one feature flag (e.g. --disable-signature-verification, --kaorios 2.0.6.4, --kaorios 1.0.9, --fix-theme-reset, --rom-region cn)."
         exit 1
     fi
@@ -223,12 +225,18 @@ main() {
         exit 1
     fi
 
+    if [ $f_epm -eq 1 ] && { [ ! -f "$WORK_DIR/framework.jar" ] || [ ! -f "$WORK_DIR/services.jar" ]; }; then
+        err "Extended Power Menu requires BOTH framework.jar and services.jar in $WORK_DIR (to keep IStatusBarService AIDL in sync)"
+        exit 1
+    fi
+
     local features_csv=""
     [ $f_sig -eq 1 ] && features_csv="${features_csv:+$features_csv,}disable_signature_verification"
     [ $f_kaorios_109 -eq 1 ] && features_csv="${features_csv:+$features_csv,}kaorios_toolbox_109"
     [ $f_kaorios_2064 -eq 1 ] && features_csv="${features_csv:+$features_csv,}kaorios_toolbox_2064"
     [ $f_cn_notif -eq 1 ] && features_csv="${features_csv:+$features_csv,}cn_notification_fix_${cn_notif_mode}"
     [ $f_theme_reset -eq 1 ] && features_csv="${features_csv:+$features_csv,}fix_theme_reset"
+    [ $f_epm -eq 1 ] && features_csv="${features_csv:+$features_csv,}extended_power_menu"
     [ $f_secure -eq 1 ] && features_csv="${features_csv:+$features_csv,}disable_secure_flag"
     [ $f_gboard -eq 1 ] && features_csv="${features_csv:+$features_csv,}add_gboard"
     [ $f_fakegapps -eq 1 ] && features_csv="${features_csv:+$features_csv,}fakegapps"
@@ -245,30 +253,32 @@ main() {
     if [ $f_cn_notif -eq 1 ] && [ "$cn_notif_mode" = "fcm_surgical" ] && [ -f "$WORK_DIR/services.jar" ] && [ -f "$WORK_DIR/miui-services.jar" ]; then
         defer_cn_smali=1
     fi
-    if [ $f_sig -eq 1 ] || [ $f_kaorios_109 -eq 1 ] || [ $f_theme_reset -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ] || { [ $f_cn_notif -eq 1 ] && [ $defer_cn_smali -eq 0 ]; }; then
+    if [ $f_sig -eq 1 ] || [ $f_kaorios_109 -eq 1 ] || [ $f_theme_reset -eq 1 ] || [ $f_epm -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ] || { [ $f_cn_notif -eq 1 ] && [ $defer_cn_smali -eq 0 ]; }; then
         need_apktool=1
     fi
     if [ $need_apktool -eq 1 ]; then
         ensure_apktool || exit 1
     fi
 
-    # 1. framework.jar (apktool pass for Signature Bypass and/or Kaorios Toolbox 1.0.9 Legacy)
-    if { [ $f_sig -eq 1 ] || [ $f_kaorios_109 -eq 1 ]; } && [ -f "$WORK_DIR/framework.jar" ]; then
+    # 1. framework.jar (apktool pass for Signature Bypass, Kaorios 1.0.9 Legacy, and/or Extended Power Menu)
+    if { [ $f_sig -eq 1 ] || [ $f_kaorios_109 -eq 1 ] || [ $f_epm -eq 1 ]; } && [ -f "$WORK_DIR/framework.jar" ]; then
         local fw_dir
         fw_dir=$(decompile_jar "$WORK_DIR/framework.jar")
         [ "$android_ver" = "15" ] && python3 "${SCRIPTS_DIR}/patches/invoke_custom_a15.py" --dir "$fw_dir"
         [ $f_sig -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/signature_bypass.py" --target framework --dir "$fw_dir" --api "$api_level"
         [ $f_kaorios_109 -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/kaorios_109.py" --dir "$fw_dir" --utils-dir "${PROJECT_ROOT}/kaorios_toolbox/utils/kaorios"
+        [ $f_epm -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/extended_power_menu.py" --target framework --dir "$fw_dir"
         recompile_jar "$WORK_DIR/framework.jar" >/dev/null
         rm -rf "$fw_dir"
     fi
 
-    # 2. services.jar (apktool pass for Signature Bypass / Disable Secure Flag)
-    if { [ $f_sig -eq 1 ] || [ $f_secure -eq 1 ]; } && [ -f "$WORK_DIR/services.jar" ]; then
+    # 2. services.jar (apktool pass for Signature Bypass, Extended Power Menu, and/or Disable Secure Flag)
+    if { [ $f_sig -eq 1 ] || [ $f_epm -eq 1 ] || [ $f_secure -eq 1 ]; } && [ -f "$WORK_DIR/services.jar" ]; then
         local sv_dir
         sv_dir=$(decompile_jar "$WORK_DIR/services.jar")
         [ "$android_ver" = "15" ] && python3 "${SCRIPTS_DIR}/patches/invoke_custom_a15.py" --dir "$sv_dir"
         [ $f_sig -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/signature_bypass.py" --target services --dir "$sv_dir" --api "$api_level"
+        [ $f_epm -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/extended_power_menu.py" --target services --dir "$sv_dir"
         [ $f_secure -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/disable_secure_flag.py" --target services --dir "$sv_dir"
         recompile_jar "$WORK_DIR/services.jar" >/dev/null
         rm -rf "$sv_dir"
