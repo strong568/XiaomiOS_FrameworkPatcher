@@ -1,11 +1,11 @@
-name: Mirror KaoriosToolbox 2.0.6.2 to materials release
+name: Mirror pinned assets to materials release
 
 on:
   workflow_dispatch:
 
 jobs:
   mirror:
-    name: Upload v2.0.6.2 backup assets to materials
+    name: Upload backup assets to materials
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -14,13 +14,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download & verify KaoriosToolbox 2.0.6.2 assets
+      - name: Download & verify KaoriosToolbox 2.0.6.2 & Magisk v31.1 assets
         run: |
           set -euo pipefail
           source scripts/core/logging.sh
           source scripts/core/kaorios_2062.sh
+          source scripts/core/vendor_boot.sh
 
-          OUT_DIR="$RUNNER_TEMP/kaorios_2062_mirror"
+          OUT_DIR="$RUNNER_TEMP/materials_mirror"
           mkdir -p "$OUT_DIR"
 
           download_and_verify() {
@@ -37,6 +38,7 @@ jobs:
           download_and_verify "$KAORIOS_2062_APK_NAME"   "$KAORIOS_2062_APK_URL"   "$KAORIOS_2062_APK_SHA256"
           download_and_verify "$KAORIOS_2062_LIB64_NAME" "$KAORIOS_2062_LIB64_URL" "$KAORIOS_2062_LIB64_SHA256"
           download_and_verify "$KAORIOS_2062_LIB32_NAME" "$KAORIOS_2062_LIB32_URL" "$KAORIOS_2062_LIB32_SHA256"
+          download_and_verify "$MAGISK_APK_NAME"         "$MAGISK_APK_URL"         "$MAGISK_APK_SHA256"
 
           ls -lh "$OUT_DIR"
           sha256sum "$OUT_DIR"/*
@@ -46,7 +48,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          OUT_DIR="$RUNNER_TEMP/kaorios_2062_mirror"
+          OUT_DIR="$RUNNER_TEMP/materials_mirror"
 
           if ! gh release view materials -R "${{ github.repository }}" >/dev/null 2>&1; then
             gh release create materials -R "${{ github.repository }}" \
@@ -58,7 +60,8 @@ jobs:
             "$OUT_DIR/classes.dex" \
             "$OUT_DIR/kaoriostoolbox-release.1.apk" \
             "$OUT_DIR/libkaoripif-arm64-v8a.so" \
-            "$OUT_DIR/libkaoripif-armeabi-v7a.so"
+            "$OUT_DIR/libkaoripif-armeabi-v7a.so" \
+            "$OUT_DIR/Magisk-v31.1.apk"
 
           echo "=== Updated materials release assets ==="
           gh release view materials -R "${{ github.repository }}" --json assets \

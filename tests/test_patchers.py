@@ -1504,6 +1504,60 @@ class TestXiaomiOSPatchers(unittest.TestCase):
         with self.assertRaises(ValueError):
             patch_vbmeta.patch_vbmeta_bytes(b"AVB0" + b"\x00" * 50)
 
+    def test_magiskboot_materials_fallback(self):
+        import hashlib
+
+        log_sh = ROOT / "scripts" / "core" / "logging.sh"
+        vb_sh = ROOT / "scripts" / "core" / "vendor_boot.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            fake_apk = t / "Magisk-v31.1.apk"
+            with zipfile.ZipFile(fake_apk, "w") as zf:
+                zf.writestr("lib/x86_64/libmagiskboot.so", b"#!/bin/sh\necho ok\n")
+                zf.writestr("lib/arm64-v8a/libmagiskboot.so", b"#!/bin/sh\necho ok\n")
+            fake_sha = hashlib.sha256(fake_apk.read_bytes()).hexdigest()
+            tools_dir = t / "tools"
+
+            # 1. Primary fails -> falls back to materials mirror and extracts magiskboot
+            res = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    f'set -euo pipefail; '
+                    f'source "{log_sh}"; source "{vb_sh}"; '
+                    f'PATH="/usr/bin:/bin" TOOLS_DIR="{tools_dir}" '
+                    f'MAGISK_APK_URL="http://127.0.0.1:9/nonexistent" '
+                    f'MAGISK_APK_FALLBACK_URL="file://{fake_apk}" '
+                    f'MAGISK_APK_SHA256="{fake_sha}" '
+                    f'ensure_magiskboot',
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("fallback mirror", res.stdout + res.stderr)
+            self.assertTrue((tools_dir / "magiskboot").is_file())
+
+            # 2. Fallback SHA-256 mismatch -> fails cleanly and leaves no binary
+            bad_tools = t / "bad_tools"
+            res_bad = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    f'set -euo pipefail; '
+                    f'source "{log_sh}"; source "{vb_sh}"; '
+                    f'PATH="/usr/bin:/bin" TOOLS_DIR="{bad_tools}" '
+                    f'MAGISK_APK_URL="http://127.0.0.1:9/nonexistent" '
+                    f'MAGISK_APK_FALLBACK_URL="file://{fake_apk}" '
+                    f'MAGISK_APK_SHA256="{"0" * 64}" '
+                    f'ensure_magiskboot',
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(res_bad.returncode, 0)
+            self.assertFalse((bad_tools / "magiskboot").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
