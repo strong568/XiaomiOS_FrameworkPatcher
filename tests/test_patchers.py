@@ -24,6 +24,7 @@ import hyperos4_systemui_mods
 import invoke_custom_a15
 import kaorios_109
 import kaorios_2062
+import miui_extras
 import patch_vbmeta
 import settings_helper
 import signature_bypass
@@ -1780,6 +1781,189 @@ class TestXiaomiOSPatchers(unittest.TestCase):
             out3 = run_check(r3)
             self.assertIn("NOT found", out3)
             self.assertNotIn("Stock Dolby app/service detected", out3)
+
+    def test_signature_bypass_corepatch_upgrades(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+
+            # framework.jar: register-agnostic unsafeGetCertsWithoutVerification + verifyV2Signature + A13 hidden API whitelist
+            fw = t / "fw"
+            pp = fw / "smali" / "android" / "content" / "pm" / "PackageParser.smali"
+            pp.parent.mkdir(parents=True)
+            pp.write_text(
+                """.class public Landroid/content/pm/PackageParser;
+.method public static collectCertificates(Ljava/lang/String;)V
+    .locals 8
+    invoke-static {p0, v0, v7}, Landroid/util/apk/ApkSignatureVerifier;->unsafeGetCertsWithoutVerification(Landroid/content/pm/parsing/result/ParseInput;Ljava/lang/String;I)Landroid/content/pm/parsing/result/ParseResult;
+    invoke-static/range {v3 .. v5}, Landroid/util/apk/ApkSignatureVerifier;->unsafeGetCertsWithoutVerification(Ljava/lang/String;I)V
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+            asv = fw / "smali" / "android" / "util" / "apk" / "ApkSignatureVerifier.smali"
+            asv.parent.mkdir(parents=True)
+            asv.write_text(
+                """.class public Landroid/util/apk/ApkSignatureVerifier;
+.method public static verifySignatures(Landroid/content/pm/parsing/result/ParseInput;Ljava/lang/String;IZ)V
+    .locals 10
+    invoke-static {v0, v1, v2, v9}, Landroid/util/apk/ApkSignatureVerifier;->verifyV2Signature(Landroid/content/pm/parsing/result/ParseInput;Ljava/lang/String;IZ)V
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+            sc = fw / "smali_classes2" / "com" / "android" / "server" / "SystemConfig.smali"
+            sc.parent.mkdir(parents=True)
+            sc.write_text(
+                """.class public Lcom/android/server/SystemConfig;
+.method public isPackageWhitelistedForHiddenApis(Ljava/lang/String;)Z
+    .locals 1
+    const/4 v0, 0x0
+    return v0
+.end method
+""",
+                encoding="utf-8",
+            )
+
+            # On API 35, isPackageWhitelistedForHiddenApis must stay untouched
+            n35 = signature_bypass.patch_framework(fw, 35)
+            self.assertEqual(n35, 3)
+            self.assertIn("const/4 v7, 0x1\n", pp.read_text())
+            self.assertIn("const/4 v5, 0x1\n", pp.read_text())
+            self.assertIn("const/4 v9, 0x0\n", asv.read_text())
+            self.assertIn("const/4 v0, 0x0", sc.read_text())
+            # Idempotent on API 35
+            self.assertEqual(signature_bypass.patch_framework(fw, 35), 0)
+
+            # On API 33, isPackageWhitelistedForHiddenApis is forced to 1
+            self.assertEqual(signature_bypass.patch_framework(fw, 33), 1)
+            self.assertIn("const/4 v0, 0x1", sc.read_text())
+            self.assertEqual(signature_bypass.patch_framework(fw, 33), 0)
+
+            # services.jar: pm-scoped checkDowngrade + A13-only AndroidPackage.isPersistent() in pm/
+            sv = t / "sv"
+            pmsu = sv / "smali_classes2" / "com" / "android" / "server" / "pm" / "PackageManagerServiceUtils.smali"
+            pmsu.parent.mkdir(parents=True)
+            pmsu.write_text(
+                """.class public Lcom/android/server/pm/PackageManagerServiceUtils;
+.method public static checkDowngrade(Ljava/lang/Object;)V
+    .locals 1
+    throw p0
+.end method
+""",
+                encoding="utf-8",
+            )
+            pm_other = sv / "smali_classes2" / "com" / "android" / "server" / "pm" / "ExtraDowngradeHelper.smali"
+            pm_other.write_text(
+                """.class public Lcom/android/server/pm/ExtraDowngradeHelper;
+.method public static checkDowngrade(Ljava/lang/Object;Z)V
+    .locals 1
+    throw p0
+.end method
+""",
+                encoding="utf-8",
+            )
+            unrelated = sv / "smali_classes2" / "com" / "example" / "Other.smali"
+            unrelated.parent.mkdir(parents=True)
+            unrelated.write_text(
+                """.class public Lcom/example/Other;
+.method public static checkDowngrade(I)V
+    .locals 1
+    nop
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+            iph = sv / "smali_classes2" / "com" / "android" / "server" / "pm" / "InstallPackageHelper.smali"
+            iph.write_text(
+                """.class public Lcom/android/server/pm/InstallPackageHelper;
+.method public test(Lcom/android/server/pm/pkg/AndroidPackage;)Z
+    .locals 8
+    invoke-interface {p1}, Lcom/android/server/pm/pkg/AndroidPackage;->isPersistent()Z
+    move-result v6
+    return v6
+.end method
+""",
+                encoding="utf-8",
+            )
+            ams = sv / "smali_classes2" / "com" / "android" / "server" / "am" / "ActivityManagerService.smali"
+            ams.parent.mkdir(parents=True)
+            ams.write_text(
+                """.class public Lcom/android/server/am/ActivityManagerService;
+.method public keep(Lcom/android/server/pm/pkg/AndroidPackage;)Z
+    .locals 4
+    invoke-interface {p1}, Lcom/android/server/pm/pkg/AndroidPackage;->isPersistent()Z
+    move-result v2
+    return v2
+.end method
+""",
+                encoding="utf-8",
+            )
+
+            # API 35 patches both pm/ checkDowngrade classes, leaves unrelated & isPersistent alone
+            self.assertEqual(signature_bypass.patch_services(sv, 35), 2)
+            self.assertIn("return-void", pmsu.read_text())
+            self.assertIn("return-void", pm_other.read_text())
+            self.assertIn("nop", unrelated.read_text())
+            self.assertNotIn("const/4 v6, 0x0", iph.read_text())
+            self.assertNotIn("const/4 v2, 0x0", ams.read_text())
+
+            # API 33 also bypasses isPersistent() in pm/ (NOT in am/)
+            self.assertEqual(signature_bypass.patch_services(sv, 33), 1)
+            self.assertIn("const/4 v6, 0x0", iph.read_text())
+            self.assertNotIn("const/4 v2, 0x0", ams.read_text())
+            self.assertEqual(signature_bypass.patch_services(sv, 33), 0)
+
+    def test_miui_extras_freeform_and_content_extension(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ms = Path(tmp) / "ms"
+            ff = ms / "smali" / "com" / "android" / "server" / "wm" / "MiuiFreeFormStackDisplayStrategy.smali"
+            ff.parent.mkdir(parents=True)
+            ff.write_text(
+                """.class public Lcom/android/server/wm/MiuiFreeFormStackDisplayStrategy;
+.method public getMaxMiuiFreeFormStackCount(Ljava/lang/String;Lcom/android/server/wm/MiuiFreeFormActivityStack;)I
+    .locals 1
+    const/4 v0, 0x2
+    return v0
+.end method
+""",
+                encoding="utf-8",
+            )
+            pp = ms / "smali" / "com" / "android" / "server" / "am" / "ProcessPolicy.smali"
+            pp.parent.mkdir(parents=True)
+            pp.write_text(
+                """.class public Lcom/android/server/am/ProcessPolicy;
+.method private updateContentCatcherWhitelist()V
+    .locals 10
+    sget-boolean v9, Lmiui/os/Build;->IS_INTERNATIONAL_BUILD:Z
+    invoke-static {}, Lmiui/os/Build;->isInternationalBuild()Z
+    move-result v4
+    return-void
+.end method
+.method private otherMethod()V
+    .locals 2
+    sget-boolean v1, Lmiui/os/Build;->IS_INTERNATIONAL_BUILD:Z
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+
+            self.assertEqual(miui_extras.patch_max_freeform(ms, 6), 1)
+            self.assertIn("const/4 v0, 0x6", ff.read_text())
+            self.assertEqual(miui_extras.patch_max_freeform(ms, 6), 0)
+            with self.assertRaises(ValueError):
+                miui_extras.patch_max_freeform(ms, 0)
+
+            self.assertEqual(miui_extras.patch_unlock_content_extension(ms), 2)
+            pp_txt = pp.read_text()
+            self.assertIn("const/4 v9, 0x0", pp_txt)
+            self.assertIn("const/4 v4, 0x0", pp_txt)
+            # otherMethod must stay untouched
+            self.assertIn("sget-boolean v1, Lmiui/os/Build;->IS_INTERNATIONAL_BUILD:Z", pp_txt)
+            self.assertEqual(miui_extras.patch_unlock_content_extension(ms), 0)
 
 
 if __name__ == "__main__":

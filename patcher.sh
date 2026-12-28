@@ -70,6 +70,8 @@ Feature Flags:
   --add-settings-helper             Inject SettingsHelper & CustomUpdater library into framework.jar
   --disable-secure-flag             Allow screenshots/recording in secure apps (services + miui-services)
   --add-gboard                      Enable Gboard & Enhanced Keyboard support (miui-services + miui-framework)
+  --max-freeform <N>                Override max floating windows in MiuiFreeFormStackDisplayStrategy (e.g. 6, miui-services)
+  --unlock-content-extension        Enable ContentExtension on Global builds via ProcessPolicy (miui-services)
   --no-module                       Only output patched JARs/APKs (skip Magisk/KSU module ZIP)
 EOF
 }
@@ -132,7 +134,7 @@ main() {
     local fw_jar="" sv_jar="" miui_sv_jar="" miui_fw_jar="" sysui_apk="" plugin_apk="" device_features_xml=""
 
     local f_sig=0 f_kaorios_109=0 f_kaorios_2062=0 f_kaorios_2064=0 f_cn_notif=0 f_no_cn_notif=0
-    local f_theme_reset=0 f_epm=0 f_h4_sysui=0 f_rotations=0 f_abm=0 f_fps_90_1=0 f_disable_ota=1 f_disable_ota_explicit=0 f_settings_helper=0 f_secure=0 f_gboard=0 f_fakegapps=0 f_lunaris_dolby=0
+    local f_theme_reset=0 f_epm=0 f_h4_sysui=0 f_rotations=0 f_abm=0 f_fps_90_1=0 f_disable_ota=1 f_disable_ota_explicit=0 f_settings_helper=0 f_secure=0 f_gboard=0 f_fakegapps=0 f_lunaris_dolby=0 f_max_freeform=0 f_unlock_ce=0
     local cn_notif_mode="fcm_surgical"
     local plugin_mode="none"
     local build_module=1
@@ -201,6 +203,18 @@ main() {
             --add-settings-helper|--settings-helper) f_settings_helper=1 ;;
             --disable-secure-flag) f_secure=1 ;;
             --add-gboard) f_gboard=1 ;;
+            --max-freeform)
+                shift
+                f_max_freeform="${1:-}"
+                case "$f_max_freeform" in
+                    ''|*[!0-9]*) err "--max-freeform requires a positive integer (e.g. --max-freeform 6)"; exit 1 ;;
+                esac
+                if [ "$f_max_freeform" -lt 1 ] || [ "$f_max_freeform" -gt 100 ]; then
+                    err "--max-freeform must be between 1 and 100, got $f_max_freeform"
+                    exit 1
+                fi
+                ;;
+            --unlock-content-extension) f_unlock_ce=1 ;;
             --no-module) build_module=0 ;;
             -h|--help) usage; exit 0 ;;
             *) err "Unknown option: $1"; usage; exit 1 ;;
@@ -231,8 +245,8 @@ main() {
         f_cn_notif=0
     fi
 
-    if [ $f_sig -eq 0 ] && [ $f_kaorios_109 -eq 0 ] && [ $f_kaorios_2062 -eq 0 ] && [ $f_kaorios_2064 -eq 0 ] && [ $f_cn_notif -eq 0 ] && [ $f_theme_reset -eq 0 ] && [ $f_epm -eq 0 ] && [ $f_h4_sysui -eq 0 ] && [ "$plugin_mode" = "none" ] && [ $f_lunaris_dolby -eq 0 ] && [ $f_rotations -eq 0 ] && [ $f_abm -eq 0 ] && [ $f_fps_90_1 -eq 0 ] && [ $f_disable_ota_explicit -eq 0 ] && [ -z "$device_features_xml" ] && [ $f_settings_helper -eq 0 ] && [ $f_secure -eq 0 ] && [ $f_gboard -eq 0 ] && [ $f_fakegapps -eq 0 ]; then
-        err "No features selected. Pass at least one feature flag (e.g. --disable-signature-verification, --kaorios 2.0.6.2, --kaorios 2.0.6.4, --kaorios 1.0.9, --fix-theme-reset, --hyperos4-systemui-mods, --systemui-plugin-mode header_bar, --lunaris-dolby, --device-features <xml>, --rom-region cn)."
+    if [ $f_sig -eq 0 ] && [ $f_kaorios_109 -eq 0 ] && [ $f_kaorios_2062 -eq 0 ] && [ $f_kaorios_2064 -eq 0 ] && [ $f_cn_notif -eq 0 ] && [ $f_theme_reset -eq 0 ] && [ $f_epm -eq 0 ] && [ $f_h4_sysui -eq 0 ] && [ "$plugin_mode" = "none" ] && [ $f_lunaris_dolby -eq 0 ] && [ $f_rotations -eq 0 ] && [ $f_abm -eq 0 ] && [ $f_fps_90_1 -eq 0 ] && [ $f_disable_ota_explicit -eq 0 ] && [ -z "$device_features_xml" ] && [ $f_settings_helper -eq 0 ] && [ $f_secure -eq 0 ] && [ $f_gboard -eq 0 ] && [ $f_max_freeform -eq 0 ] && [ $f_unlock_ce -eq 0 ] && [ $f_fakegapps -eq 0 ]; then
+        err "No features selected. Pass at least one feature flag (e.g. --disable-signature-verification, --kaorios 2.0.6.2, --kaorios 2.0.6.4, --kaorios 1.0.9, --fix-theme-reset, --hyperos4-systemui-mods, --systemui-plugin-mode header_bar, --lunaris-dolby, --max-freeform 6, --unlock-content-extension, --device-features <xml>, --rom-region cn)."
         exit 1
     fi
 
@@ -352,6 +366,8 @@ main() {
     [ $f_settings_helper -eq 1 ] && features_csv="${features_csv:+$features_csv,}settings_helper"
     [ $f_secure -eq 1 ] && features_csv="${features_csv:+$features_csv,}disable_secure_flag"
     [ $f_gboard -eq 1 ] && features_csv="${features_csv:+$features_csv,}add_gboard"
+    [ $f_max_freeform -gt 0 ] && features_csv="${features_csv:+$features_csv,}max_freeform_${f_max_freeform}"
+    [ $f_unlock_ce -eq 1 ] && features_csv="${features_csv:+$features_csv,}unlock_content_extension"
     [ $f_fakegapps -eq 1 ] && features_csv="${features_csv:+$features_csv,}fakegapps"
 
     log "===================================================="
@@ -366,7 +382,7 @@ main() {
     if [ $f_cn_notif -eq 1 ] && [ "$cn_notif_mode" = "fcm_surgical" ] && [ -f "$WORK_DIR/services.jar" ] && [ -f "$WORK_DIR/miui-services.jar" ]; then
         defer_cn_smali=1
     fi
-    if [ $f_sig -eq 1 ] || [ $f_kaorios_109 -eq 1 ] || [ $f_kaorios_2062 -eq 1 ] || [ $f_theme_reset -eq 1 ] || [ $f_epm -eq 1 ] || [ $f_h4_sysui -eq 1 ] || [ "$plugin_mode" = "header_bar" ] || [ $f_rotations -eq 1 ] || [ $f_abm -eq 1 ] || [ $f_settings_helper -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ] || { [ $f_cn_notif -eq 1 ] && [ $defer_cn_smali -eq 0 ]; }; then
+    if [ $f_sig -eq 1 ] || [ $f_kaorios_109 -eq 1 ] || [ $f_kaorios_2062 -eq 1 ] || [ $f_theme_reset -eq 1 ] || [ $f_epm -eq 1 ] || [ $f_h4_sysui -eq 1 ] || [ "$plugin_mode" = "header_bar" ] || [ $f_rotations -eq 1 ] || [ $f_abm -eq 1 ] || [ $f_settings_helper -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ] || [ $f_max_freeform -gt 0 ] || [ $f_unlock_ce -eq 1 ] || { [ $f_cn_notif -eq 1 ] && [ $defer_cn_smali -eq 0 ]; }; then
         need_apktool=1
     fi
     if [ $need_apktool -eq 1 ]; then
@@ -453,8 +469,8 @@ main() {
             "${LUNARIS_DOLBY_ZIP:-}" || exit $?
     fi
 
-    # 3. miui-services.jar (Signature Bypass / Theme Reset Fix / Secure Flag / Gboard / or non-deferred CN Notification Fix)
-    if { [ $f_sig -eq 1 ] || [ $f_theme_reset -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ] || { [ $f_cn_notif -eq 1 ] && [ $defer_cn_smali -eq 0 ]; }; } && [ -f "$WORK_DIR/miui-services.jar" ]; then
+    # 3. miui-services.jar (Signature Bypass / Theme Reset Fix / Secure Flag / Gboard / Extras / or non-deferred CN Notification Fix)
+    if { [ $f_sig -eq 1 ] || [ $f_theme_reset -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ] || [ $f_max_freeform -gt 0 ] || [ $f_unlock_ce -eq 1 ] || { [ $f_cn_notif -eq 1 ] && [ $defer_cn_smali -eq 0 ]; }; } && [ -f "$WORK_DIR/miui-services.jar" ]; then
         local ms_dir
         ms_dir=$(decompile_jar "$WORK_DIR/miui-services.jar")
         [ "$android_ver" = "15" ] && python3 "${SCRIPTS_DIR}/patches/invoke_custom_a15.py" --dir "$ms_dir"
@@ -465,6 +481,12 @@ main() {
         fi
         [ $f_secure -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/disable_secure_flag.py" --target miui-services --dir "$ms_dir"
         [ $f_gboard -eq 1 ] && python3 "${SCRIPTS_DIR}/patches/add_gboard.py" --target miui-services --dir "$ms_dir"
+        if [ $f_max_freeform -gt 0 ] || [ $f_unlock_ce -eq 1 ]; then
+            local extra_args=()
+            [ $f_max_freeform -gt 0 ] && extra_args+=(--max-freeform "$f_max_freeform")
+            [ $f_unlock_ce -eq 1 ] && extra_args+=(--unlock-content-extension)
+            python3 "${SCRIPTS_DIR}/patches/miui_extras.py" --dir "$ms_dir" "${extra_args[@]}"
+        fi
         recompile_jar "$WORK_DIR/miui-services.jar" >/dev/null
         rm -rf "$ms_dir"
     fi
