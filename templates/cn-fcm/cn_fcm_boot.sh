@@ -50,31 +50,35 @@ if [ ! -f "$MODDIR/.cn_notif_defaults_applied" ]; then
     [ "$_ok" -eq 1 ] && touch "$MODDIR/.cn_notif_defaults_applied" 2>/dev/null
 fi
 
-# 2. GMS Doze Whitelist, AppOps, Cgroup Unfreeze & MCS Socket Reconnect
-GMS_UID=$(dumpsys package com.google.android.gms 2>/dev/null | awk -F= '/userId=/{print $2; exit}' | tr -dc '0-9')
-if [ -n "$GMS_UID" ]; then
-    cmd deviceidle whitelist +com.google.android.gms >/dev/null 2>&1 || true
-    cmd appops set com.google.android.gms RUN_IN_BACKGROUND allow 2>/dev/null || true
-    cmd appops set com.google.android.gms RUN_ANY_IN_BACKGROUND allow 2>/dev/null || true
-    cmd appops set com.google.android.gms 10008 allow 2>/dev/null || true
-    cmd appops set com.google.android.gms WAKE_LOCK allow 2>/dev/null || true
+# 2. GMS / GSF / Play Store Doze Whitelist, AppOps, Cgroup Unfreeze & MCS Socket Reconnect
+for _pkg in com.google.android.gms com.google.android.gsf com.android.vending; do
+    _uid=$(dumpsys package "$_pkg" 2>/dev/null | awk -F= '/userId=/{print $2; exit}' | tr -dc '0-9')
+    if [ -n "$_uid" ]; then
+        cmd deviceidle whitelist "+${_pkg}" >/dev/null 2>&1 || true
+        cmd appops set "$_pkg" RUN_IN_BACKGROUND allow 2>/dev/null || true
+        cmd appops set "$_pkg" RUN_ANY_IN_BACKGROUND allow 2>/dev/null || true
+        cmd appops set "$_pkg" 10008 allow 2>/dev/null || true
+        cmd appops set "$_pkg" WAKE_LOCK allow 2>/dev/null || true
 
-    for _fz in "/sys/fs/cgroup/apps/uid_${GMS_UID}/cgroup.freeze" \
-               "/sys/fs/cgroup/uid_${GMS_UID}/cgroup.freeze" \
-               "/sys/fs/cgroup/apps/uid_${GMS_UID}"/*/cgroup.freeze \
-               "/sys/fs/cgroup/uid_${GMS_UID}"/*/cgroup.freeze \
-               "/dev/freezer/apps/uid_${GMS_UID}/freezer.state"; do
-        if [ -f "$_fz" ]; then
-            case "$_fz" in
-                *freezer.state) echo "THAWED" > "$_fz" 2>/dev/null || true ;;
-                *)              echo 0 > "$_fz" 2>/dev/null || true ;;
-            esac
+        for _fz in "/sys/fs/cgroup/apps/uid_${_uid}/cgroup.freeze" \
+                   "/sys/fs/cgroup/uid_${_uid}/cgroup.freeze" \
+                   "/sys/fs/cgroup/apps/uid_${_uid}"/*/cgroup.freeze \
+                   "/sys/fs/cgroup/uid_${_uid}"/*/cgroup.freeze \
+                   "/dev/freezer/apps/uid_${_uid}/freezer.state"; do
+            if [ -f "$_fz" ]; then
+                case "$_fz" in
+                    *freezer.state) echo "THAWED" > "$_fz" 2>/dev/null || true ;;
+                    *)              echo 0 > "$_fz" 2>/dev/null || true ;;
+                esac
+            fi
+        done
+
+        if [ "$_pkg" = "com.google.android.gms" ]; then
+            am broadcast -a com.google.android.intent.action.GCM_RECONNECT \
+                -p com.google.android.gms >/dev/null 2>&1 || true
         fi
-    done
-
-    am broadcast -a com.google.android.intent.action.GCM_RECONNECT \
-        -p com.google.android.gms >/dev/null 2>&1 || true
-fi
+    fi
+done
 
 # 3. Disarm China ROM PowerKeeper GMS Firewall & DNS Blocker (retried at 0s, +5s, +15s)
 _disarm_powerkeeper_cn() {
