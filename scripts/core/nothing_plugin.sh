@@ -7,6 +7,7 @@
 
 NOTHING_PLUGIN_GDRIVE_ID="${NOTHING_PLUGIN_GDRIVE_ID:-11onoC6rv7VzbeQbnI6LPCjNV44x5fWAy}"
 NOTHING_PLUGIN_DEFAULT_URL="https://drive.usercontent.google.com/download?id=${NOTHING_PLUGIN_GDRIVE_ID}&export=download&confirm=t"
+NOTHING_PLUGIN_FALLBACK_URL="${NOTHING_PLUGIN_FALLBACK_URL:-https://github.com/strong568/XiaomiOS_FrameworkPatcher/releases/download/materials/NothingPlugin_FreeStyle_1.0.zip}"
 NOTHING_PLUGIN_ZIP_SHA256="8ec2d0dfb21b7e791ef4ef2e74c28260075495efb1fbd63b86437bd7efb61f96"
 NOTHING_PLUGIN_OS3_SHA256="42a2bcfab29ae0a15fce9f22dcea425c8833730dc6805c671a6fd1784ecfdd5d"
 NOTHING_PLUGIN_OS4_SHA256="afac89480ddd75d0c823fe094c85f38e94d7e64363c5245321ae563aac1f89a3"
@@ -117,17 +118,41 @@ install_nothing_plugin_freestyle() {
             log "[NothingPlugin] Using cached verified zip: $cached_zip"
         else
             local dl_url="${NOTHING_PLUGIN_URL:-$NOTHING_PLUGIN_DEFAULT_URL}"
-            log "[NothingPlugin] Downloading NothingPlugin FreeStyle 1.0..."
+            local got_sha=""
+            local primary_ok=0
             mkdir -p "$tools_dir"
-            _np_download "$dl_url" "$cached_zip" || {
-                err "[NothingPlugin] Failed to download NothingPlugin FreeStyle 1.0 from $dl_url"
-                return 1
-            }
-            local got_sha
-            got_sha=$(_np_sha256 "$cached_zip")
-            if [ "$dl_url" = "$NOTHING_PLUGIN_DEFAULT_URL" ] && [ "$got_sha" != "$NOTHING_PLUGIN_ZIP_SHA256" ]; then
-                rm -f "$cached_zip"
-                err "[NothingPlugin] SHA-256 mismatch on downloaded zip (expected ${NOTHING_PLUGIN_ZIP_SHA256}, got ${got_sha})"
+
+            log "[NothingPlugin] Downloading NothingPlugin FreeStyle 1.0..."
+            if _np_download "$dl_url" "$cached_zip"; then
+                got_sha=$(_np_sha256 "$cached_zip")
+                if [ "$dl_url" = "$NOTHING_PLUGIN_DEFAULT_URL" ] && [ "$got_sha" != "$NOTHING_PLUGIN_ZIP_SHA256" ]; then
+                    warn "[NothingPlugin] SHA-256 mismatch on primary download (expected ${NOTHING_PLUGIN_ZIP_SHA256}, got ${got_sha})"
+                    rm -f "$cached_zip"
+                else
+                    primary_ok=1
+                fi
+            else
+                warn "[NothingPlugin] Failed to download from primary URL: $dl_url"
+            fi
+
+            if [ "$primary_ok" -eq 0 ] && [ -n "$NOTHING_PLUGIN_FALLBACK_URL" ] && [ "$NOTHING_PLUGIN_FALLBACK_URL" != "$dl_url" ]; then
+                log "[NothingPlugin] Trying fallback mirror (release materials)..."
+                if _np_download "$NOTHING_PLUGIN_FALLBACK_URL" "$cached_zip"; then
+                    got_sha=$(_np_sha256 "$cached_zip")
+                    if [ "$got_sha" != "$NOTHING_PLUGIN_ZIP_SHA256" ]; then
+                        rm -f "$cached_zip"
+                        err "[NothingPlugin] SHA-256 mismatch on fallback mirror (expected ${NOTHING_PLUGIN_ZIP_SHA256}, got ${got_sha})"
+                        return 1
+                    fi
+                    log "[NothingPlugin] ✓ Verified zip from fallback mirror (${got_sha:0:12}...)"
+                    primary_ok=1
+                else
+                    warn "[NothingPlugin] Failed to download from fallback mirror: $NOTHING_PLUGIN_FALLBACK_URL"
+                fi
+            fi
+
+            if [ "$primary_ok" -eq 0 ]; then
+                err "[NothingPlugin] Failed to download NothingPlugin FreeStyle 1.0 from primary or fallback mirror"
                 return 1
             fi
             [ "$got_sha" = "$NOTHING_PLUGIN_ZIP_SHA256" ] && use_default_pins=1
