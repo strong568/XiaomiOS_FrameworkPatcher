@@ -1,4 +1,4 @@
-name: Vendor Fstab & vendor_boot Patcher
+name: Vendor Fstab, vendor_boot & vbmeta Patcher
 
 on:
   workflow_dispatch:
@@ -30,14 +30,23 @@ on:
         description: 'Direct/GDrive URL to stock vendor_boot.img (patches header cmdline via magiskboot)'
         required: false
         type: string
+      vendor_boot_patch_ramdisk_fstab:
+        description: 'Also patch fstab.* inside vendor_boot.img ramdisk.cpio using the fstab flags above (default: ON)'
+        required: false
+        default: true
+        type: boolean
       vendor_boot_cmdline:
         description: 'Extra cmdline flags to merge/override (empty = default locked/green/vbmeta locked flags)'
+        required: false
+        type: string
+      vbmeta_url:
+        description: 'Link trực tiếp/GDrive tới vbmeta*.img (offset 123 -> 0x03 tắt cả dm-verity & verification; cho phép nhiều URL cách nhau bởi dấu phẩy , hoặc khoảng trắng)'
         required: false
         type: string
 
 jobs:
   patch-vendor:
-    name: Patch fstab.* / vendor_boot.img
+    name: Patch fstab.* / vendor_boot.img / vbmeta*.img
     runs-on: ubuntu-latest
 
     steps:
@@ -64,7 +73,9 @@ jobs:
           FSTAB_DFE: ${{ inputs.fstab_dfe }}
           FSTAB_FULL_RW: ${{ inputs.fstab_full_rw }}
           VB_URL: ${{ inputs.vendor_boot_url }}
+          VB_PATCH_RD_FSTAB: ${{ inputs.vendor_boot_patch_ramdisk_fstab }}
           VB_CMDLINE: ${{ inputs.vendor_boot_cmdline }}
+          VBMETA_URL: ${{ inputs.vbmeta_url }}
         run: |
           set -euo pipefail
           mkdir -p work tools
@@ -94,21 +105,37 @@ jobs:
             fi
           }
 
-          # Download fstab preserving real filename (e.g. fstab.qcom, fstab.emmc) from GDrive / HTTP
-          download_fstab_preserve_name() {
+          # Download file preserving original filename from GDrive / HTTP Content-Disposition / URL.
+          # Args: <url> <idx> <kind: fstab|vbmeta> <min_size>
+          download_named_file() {
             local url="$1"
             local idx="$2"
-            local tmp_dir="work/.dl_fstab_${idx}"
+            local kind="$3"
+            local min_sz="${4:-50}"
+            local tmp_dir="work/.dl_${kind}_${idx}"
             rm -rf "$tmp_dir"
             mkdir -p "$tmp_dir"
 
             local url_base
             url_base=$(basename "${url%%\?*}")
-            local fallback_name="fstab.vendor"
-            [ "$idx" -gt 1 ] && fallback_name="fstab.vendor${idx}"
-            case "$url_base" in
-              fstab.*) fallback_name="$url_base" ;;
-            esac
+            local fallback_name
+            if [ "$kind" = "vbmeta" ]; then
+              fallback_name="vbmeta.img"
+              [ "$idx" -gt 1 ] && fallback_name="vbmeta_${idx}.img"
+            else
+              fallback_name="fstab.vendor"
+              [ "$idx" -gt 1 ] && fallback_name="fstab.vendor${idx}"
+            fi
+
+            if [ "$kind" = "vbmeta" ]; then
+              case "$url_base" in
+                vbmeta*.img) fallback_name="$url_base" ;;
+              esac
+            else
+              case "$url_base" in
+                fstab.*) fallback_name="$url_base" ;;
+              esac
+            fi
 
             if echo "$url" | grep -q "drive.google.com"; then
               local fid
@@ -128,65 +155,78 @@ jobs:
             local dl_file
             dl_file=$(find "$tmp_dir" -maxdepth 1 -type f | head -n 1)
             if [ -z "$dl_file" ] || [ ! -s "$dl_file" ]; then
-              echo "❌ Error: failed to download fstab #${idx} from $url" >&2
+              echo "❌ Error: failed to download ${kind} #${idx} from $url" >&2
               exit 1
             fi
 
             local sz
             sz=$(stat -c %s "$dl_file")
-            if [ "$sz" -lt 50 ]; then
-              echo "❌ Error: fstab #${idx} looks too small (${sz} bytes)" >&2
+            if [ "$sz" -lt "$min_sz" ]; then
+              echo "❌ Error: ${kind} #${idx} looks too small (${sz} bytes)" >&2
               exit 1
             fi
 
-            local detected_name
+            local detected_name final_name
             detected_name=$(basename "$dl_file")
-            local final_name="$fallback_name"
-            case "$detected_name" in
-              fstab.*) final_name="$detected_name" ;;
-            esac
+            final_name="$fallback_name"
+            if [ "$kind" = "vbmeta" ]; then
+              case "$detected_name" in
+                vbmeta*.img) final_name="$detected_name" ;;
+              esac
+            else
+              case "$detected_name" in
+                fstab.*) final_name="$detected_name" ;;
+              esac
+            fi
 
-            # Avoid overwriting if two different URLs resolve to the same filename
             local dest_name="$final_name"
             local n=2
             while [ -e "work/${dest_name}" ]; do
-              dest_name="${final_name}_${n}"
+              if [ "$kind" = "vbmeta" ]; then
+                dest_name="${final_name%.img}_${n}.img"
+              else
+                dest_name="${final_name}_${n}"
+              fi
               n=$((n + 1))
             done
 
             mv -f "$dl_file" "work/${dest_name}"
             rm -rf "$tmp_dir"
-            echo "✓ Downloaded fstab #${idx}: work/${dest_name} (${sz} bytes)" >&2
+            echo "✓ Downloaded ${kind} #${idx}: work/${dest_name} (${sz} bytes)" >&2
             echo "$dest_name"
           }
 
-          # Collect all fstab URLs from fstab_url and fstab_url_2 (supports space/comma/newline delimiters)
-          FSTAB_URLS=()
-          for raw in "$FSTAB_URL" "$FSTAB_URL_2"; do
-            [ -z "$raw" ] && continue
-            while IFS= read -r token; do
-              [ -n "$token" ] && FSTAB_URLS+=("$token")
-            done < <(printf "%s\n" "$raw" | tr ',\t ' '\n\n\n')
-          done
+          # Collect URLs split by comma/space/tab/newline
+          collect_urls() {
+            local raw
+            for raw in "$@"; do
+              [ -z "$raw" ] && continue
+              printf "%s\n" "$raw" | tr ',\t ' '\n\n\n' | sed '/^$/d'
+            done
+          }
 
-          if [ "${#FSTAB_URLS[@]}" -eq 0 ] && [ -z "$VB_URL" ]; then
-            echo "❌ Error: Provide at least one of fstab_url, fstab_url_2, or vendor_boot_url."
+          mapfile -t FSTAB_URLS < <(collect_urls "$FSTAB_URL" "$FSTAB_URL_2")
+          mapfile -t VBMETA_URLS < <(collect_urls "$VBMETA_URL")
+
+          if [ "${#FSTAB_URLS[@]}" -eq 0 ] && [ -z "$VB_URL" ] && [ "${#VBMETA_URLS[@]}" -eq 0 ]; then
+            echo "❌ Error: Provide at least one of fstab_url, fstab_url_2, vendor_boot_url, or vbmeta_url."
             exit 1
           fi
 
+          RD_AVB=1; [ "$FSTAB_REMOVE_AVB" != "true" ] && RD_AVB=0
+          RD_DFE=0; [ "$FSTAB_DFE" = "true" ] && RD_DFE=1
+          RD_RW=0;  [ "$FSTAB_FULL_RW" = "true" ] && RD_RW=1
+          RD_PATCH=0; [ "$VB_PATCH_RD_FSTAB" = "true" ] && RD_PATCH=1
+
           if [ "${#FSTAB_URLS[@]}" -gt 0 ]; then
             F_FLAGS=()
-            if [ "$FSTAB_REMOVE_AVB" = "true" ]; then
-              F_FLAGS+=(--remove-avb)
-            else
-              F_FLAGS+=(--no-remove-avb)
-            fi
-            [ "$FSTAB_DFE" = "true" ] && F_FLAGS+=(--dfe)
-            [ "$FSTAB_FULL_RW" = "true" ] && F_FLAGS+=(--full-rw)
+            [ "$RD_AVB" = "1" ] && F_FLAGS+=(--remove-avb) || F_FLAGS+=(--no-remove-avb)
+            [ "$RD_DFE" = "1" ] && F_FLAGS+=(--dfe)
+            [ "$RD_RW" = "1" ] && F_FLAGS+=(--full-rw)
 
             idx=1
             for f_url in "${FSTAB_URLS[@]}"; do
-              FSTAB_NAME=$(download_fstab_preserve_name "$f_url" "$idx")
+              FSTAB_NAME=$(download_named_file "$f_url" "$idx" "fstab" 50)
               python3 scripts/patches/vendor_fstab.py \
                 --in "work/${FSTAB_NAME}" \
                 --out "work/${FSTAB_NAME}_patched" \
@@ -205,7 +245,23 @@ jobs:
                 "work/vendor_boot.img" \
                 "work/vendor_boot_patched.img" \
                 "$VB_CMDLINE" \
-                "work/vendor_boot_cmdline_diff.txt" 2>&1 | tee -a work/build.log
+                "work/vendor_boot_cmdline_diff.txt" \
+                "$RD_PATCH" \
+                "$RD_AVB" \
+                "$RD_DFE" \
+                "$RD_RW" 2>&1 | tee -a work/build.log
+          fi
+
+          if [ "${#VBMETA_URLS[@]}" -gt 0 ]; then
+            idx=1
+            for vm_url in "${VBMETA_URLS[@]}"; do
+              VM_NAME=$(download_named_file "$vm_url" "$idx" "vbmeta" 256)
+              VM_BASE="${VM_NAME%.img}"
+              python3 scripts/patches/patch_vbmeta.py \
+                --in "work/${VM_NAME}" \
+                --out "work/${VM_BASE}_patched.img" | tee -a work/build.log
+              idx=$((idx + 1))
+            done
           fi
 
       - name: Upload patched partition artifacts
@@ -217,5 +273,6 @@ jobs:
             work/fstab.*_diff.txt
             work/vendor_boot_patched.img
             work/vendor_boot_cmdline_diff.txt
+            work/vbmeta*_patched.img
             work/build.log
           retention-days: 14

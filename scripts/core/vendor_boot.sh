@@ -144,13 +144,135 @@ header_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
 PY
 }
 
-# Unpack vendor_boot.img, patch header cmdline, and repack to out_img.
-# Optional 4th arg: path to write before/after cmdline diff report.
+# Patch fstab.* regular files inside an unpacked ramdisk cpio archive using magiskboot cpio
+# and scripts/patches/vendor_fstab.py (preserves original octal permissions).
+# Usage: patch_vendor_boot_ramdisk_fstabs <cpio_file> <remove_avb:0|1> <dfe:0|1> <full_rw:0|1> [report_file]
+patch_vendor_boot_ramdisk_fstabs() {
+    local cpio_file="$1"
+    local remove_avb="${2:-1}"
+    local dfe="${3:-0}"
+    local full_rw="${4:-0}"
+    local report_file="${5:-}"
+    local fstab_py="${PROJECT_ROOT:-$PWD}/scripts/patches/vendor_fstab.py"
+
+    if [ ! -f "$cpio_file" ]; then
+        return 0
+    fi
+    if [ ! -f "$fstab_py" ]; then
+        err "vendor_fstab.py not found at $fstab_py"
+        return 1
+    fi
+
+    local ls_out
+    ls_out=$("$MAGISKBOOT_BIN" cpio "$cpio_file" "ls -r" 2>/dev/null) || {
+        warn "magiskboot cpio ls failed for $(basename "$cpio_file"); skipping ramdisk fstab patch"
+        return 0
+    }
+
+    local entries
+    entries=$(python3 - "$ls_out" <<'PY'
+import sys
+
+def perm_to_octal(perm: str) -> str:
+    if len(perm) < 10:
+        return "0644"
+    val = 0
+    for i, ch in enumerate(perm[1:10]):
+        if ch != "-":
+            val |= 1 << (8 - i)
+    return f"0{val:03o}"
+
+for line in sys.argv[1].splitlines():
+    parts = line.split("\t")
+    if len(parts) < 6:
+        continue
+    perm, entry_path = parts[0].strip(), parts[-1].strip()
+    if not perm.startswith("-"):
+        continue  # skip directories and symlinks
+    base = entry_path.rsplit("/", 1)[-1]
+    if base.startswith("fstab."):
+        print(f"{perm_to_octal(perm)}\t{entry_path}")
+PY
+)
+
+    if [ -z "$entries" ]; then
+        log "• No fstab.* files found inside $(basename "$cpio_file")"
+        return 0
+    fi
+
+    local f_args=()
+    if [ "$remove_avb" = "1" ]; then
+        f_args+=(--remove-avb)
+    else
+        f_args+=(--no-remove-avb)
+    fi
+    [ "$dfe" = "1" ] && f_args+=(--dfe)
+    [ "$full_rw" = "1" ] && f_args+=(--full-rw)
+
+    local tmp_dir
+    tmp_dir=$(mktemp -d "${WORK_DIR:-/tmp}/vb_fstab.XXXXXX")
+    local patched_count=0
+
+    while IFS=$'\t' read -r mode entry_path; do
+        [ -z "$entry_path" ] && continue
+        local safe_name
+        safe_name=$(printf "%s" "$entry_path" | tr '/' '_')
+        local orig_f="${tmp_dir}/${safe_name}.orig"
+        local new_f="${tmp_dir}/${safe_name}.new"
+
+        if ! "$MAGISKBOOT_BIN" cpio "$cpio_file" "extract ${entry_path} ${orig_f}" >/dev/null 2>&1 || [ ! -s "$orig_f" ]; then
+            warn "Failed to extract ${entry_path} from $(basename "$cpio_file"); skipping"
+            continue
+        fi
+
+        python3 "$fstab_py" --in "$orig_f" --out "$new_f" "${f_args[@]}" >/dev/null || {
+            rm -rf "$tmp_dir"
+            err "vendor_fstab.py failed on ramdisk entry ${entry_path}"
+            return 1
+        }
+
+        if ! cmp -s "$orig_f" "$new_f"; then
+            "$MAGISKBOOT_BIN" cpio "$cpio_file" "add ${mode} ${entry_path} ${new_f}" >/dev/null 2>&1 || {
+                rm -rf "$tmp_dir"
+                err "magiskboot cpio add failed for ${entry_path}"
+                return 1
+            }
+            patched_count=$((patched_count + 1))
+            log "✓ Patched ramdisk fstab: $(basename "$cpio_file"):${entry_path} (mode ${mode})"
+            if [ -n "$report_file" ]; then
+                {
+                    echo ""
+                    echo "=== RAMDISK $(basename "$cpio_file"):${entry_path} (mode ${mode}) ==="
+                    diff -u "$orig_f" "$new_f" || true
+                } >> "$report_file"
+            fi
+        else
+            log "• Ramdisk fstab unchanged: $(basename "$cpio_file"):${entry_path}"
+        fi
+    done <<< "$entries"
+
+    rm -rf "$tmp_dir"
+    log "✓ Ramdisk $(basename "$cpio_file") fstab pass complete (${patched_count} file(s) modified)"
+    return 0
+}
+
+# Unpack vendor_boot.img, patch header cmdline (and optionally ramdisk fstab.*), and repack to out_img.
+# Optional args:
+#   $3: extra_cmdline
+#   $4: report_file (writes BEFORE/AFTER cmdline + ramdisk fstab diff)
+#   $5: patch_ramdisk_fstab (1|0, default 0)
+#   $6: fstab_remove_avb (1|0, default 1)
+#   $7: fstab_dfe (1|0, default 0)
+#   $8: fstab_full_rw (1|0, default 0)
 patch_vendor_boot_image() {
     local in_img="$1"
     local out_img="$2"
     local extra_cmdline="${3:-}"
     local report_file="${4:-}"
+    local patch_rd_fstab="${5:-0}"
+    local rd_remove_avb="${6:-1}"
+    local rd_dfe="${7:-0}"
+    local rd_full_rw="${8:-0}"
 
     if [ ! -f "$in_img" ]; then
         err "vendor_boot image not found: $in_img"
@@ -191,6 +313,29 @@ patch_vendor_boot_image() {
     }
     after_line=$(grep "^cmdline=" "$work/header" || true)
 
+    if [ -n "$report_file" ]; then
+        mkdir -p "$(dirname "$report_file")"
+        {
+            echo "BEFORE: ${before_line}"
+            echo "AFTER:  ${after_line}"
+        } > "$report_file"
+    fi
+
+    if [ "$patch_rd_fstab" = "1" ]; then
+        local cpio_found=0
+        for cpio_f in "$work"/*.cpio; do
+            [ -f "$cpio_f" ] || continue
+            cpio_found=1
+            patch_vendor_boot_ramdisk_fstabs "$cpio_f" "$rd_remove_avb" "$rd_dfe" "$rd_full_rw" "$report_file" || {
+                rm -rf "$work"
+                return 1
+            }
+        done
+        if [ "$cpio_found" -eq 0 ]; then
+            log "• No *.cpio ramdisk found inside $(basename "$in_img"); skipped ramdisk fstab pass"
+        fi
+    fi
+
     if ! (
         cd "$work" || exit 1
         "$MAGISKBOOT_BIN" repack vendor_boot.img new-vendor_boot.img
@@ -208,14 +353,6 @@ patch_vendor_boot_image() {
 
     mv -f "$work/new-vendor_boot.img" "$out_img_abs"
     rm -rf "$work"
-
-    if [ -n "$report_file" ]; then
-        mkdir -p "$(dirname "$report_file")"
-        {
-            echo "BEFORE: ${before_line}"
-            echo "AFTER:  ${after_line}"
-        } > "$report_file"
-    fi
 
     log "✓ Patched vendor_boot.img -> $(basename "$out_img_abs")"
     log "  BEFORE: ${before_line}"
