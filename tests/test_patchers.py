@@ -27,6 +27,7 @@ import kaorios_2062
 import settings_helper
 import signature_bypass
 import systemui_plugin_mod
+import vendor_fstab
 
 
 class TestXiaomiOSPatchers(unittest.TestCase):
@@ -1330,6 +1331,150 @@ class TestXiaomiOSPatchers(unittest.TestCase):
             )
             self.assertNotEqual(res_bad.returncode, 0)
             self.assertFalse((bad_tools / "HyperOS_FCM_OnTheFly_Fix-v1.5.zip").exists())
+
+    def test_vendor_fstab_patcher(self):
+        sample = (
+            "# comment with avb=vbmeta and overlay should stay untouched\n"
+            "system /system ext4 ro,barrier=1,discard wait,avb=vbmeta_system,logical,first_stage_mount,avb_keys=/avb/q-gsi.avbpubkey\n"
+            "vendor /vendor erofs ro avb=vbmeta,wait,logical,first_stage_mount\n"
+            "/dev/block/bootdevice/by-name/userdata /data f2fs noatime wait,check,fileencryption=aes-256-xts:aes-256-cts:v2,avb\n"
+            "overlay /product/overlay overlay ro,lowerdir=/a:/b nofail\n"
+            "/dev/block/mapper/mi_ext /mi_ext overlay ro wait\n"
+            "overlay /vendor/lib/camera overlay ro,lowerdir=/cam nofail\n"
+            "overlay /vendor/etc/audio overlay ro,lowerdir=/aud nofail\n"
+            "overlay /vendor/etc/sensor overlay ro,lowerdir=/sen nofail\n"
+        )
+
+        # 1. Default: remove_avb only (dfe=False, full_rw=False)
+        out1, st1 = vendor_fstab.patch_fstab_text(sample)
+        self.assertEqual(st1["avb_removed"], 4)
+        self.assertEqual(st1["dfe_replaced"], 0)
+        self.assertEqual(st1["overlay_commented"], 0)
+        self.assertIn("# comment with avb=vbmeta and overlay", out1)
+        self.assertIn("wait,logical,first_stage_mount\n", out1)
+        self.assertNotIn("avb_keys=", out1)
+        self.assertNotIn(",avb", out1)
+        self.assertNotIn("avb=", out1.splitlines()[1])
+        self.assertNotIn("avb=", out1.splitlines()[2])
+        self.assertIn("fileencryption=aes-256-xts:aes-256-cts:v2", out1)
+        self.assertIn("\noverlay /product/overlay overlay", out1)
+        # Idempotency
+        out1_b, st1_b = vendor_fstab.patch_fstab_text(out1)
+        self.assertEqual(out1_b, out1)
+        self.assertEqual(st1_b, {"avb_removed": 0, "dfe_replaced": 0, "overlay_commented": 0})
+
+        # 2. All options enabled (remove_avb + dfe + full_rw)
+        out2, st2 = vendor_fstab.patch_fstab_text(sample, remove_avb=True, dfe=True, full_rw=True)
+        self.assertEqual(st2["avb_removed"], 4)
+        self.assertEqual(st2["dfe_replaced"], 1)
+        self.assertEqual(st2["overlay_commented"], 2)
+        self.assertIn("fileencryptable=aes-256-xts:aes-256-cts:v2", out2)
+        self.assertIn("\n#overlay /product/overlay overlay", out2)
+        self.assertIn("\n#/dev/block/mapper/mi_ext /mi_ext overlay", out2)
+        self.assertIn("\noverlay /vendor/lib/camera overlay", out2)
+        self.assertIn("\noverlay /vendor/etc/audio overlay", out2)
+        self.assertIn("\noverlay /vendor/etc/sensor overlay", out2)
+        # Idempotency
+        out2_b, st2_b = vendor_fstab.patch_fstab_text(out2, remove_avb=True, dfe=True, full_rw=True)
+        self.assertEqual(out2_b, out2)
+        self.assertEqual(st2_b, {"avb_removed": 0, "dfe_replaced": 0, "overlay_commented": 0})
+
+        # 3. Full RW without removing AVB
+        out3, st3 = vendor_fstab.patch_fstab_text(sample, remove_avb=False, dfe=False, full_rw=True)
+        self.assertEqual(st3["avb_removed"], 0)
+        self.assertIn("avb=vbmeta_system", out3)
+        self.assertEqual(st3["overlay_commented"], 2)
+
+    def test_vendor_boot_header_cmdline_patcher(self):
+        log_sh = ROOT / "scripts" / "core" / "logging.sh"
+        vb_sh = ROOT / "scripts" / "core" / "vendor_boot.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            header = Path(tmp) / "header"
+            # Case 1: existing cmdline with stale verifiedbootstate + bootconfig + separate vendor_bootconfig line
+            header.write_text(
+                "name=\n"
+                "pagesize=4096\n"
+                "vendor_bootconfig=keep_me\n"
+                "cmdline=console=ttyMSM0,115200n8 androidboot.verifiedbootstate=orange bootconfig\n",
+                encoding="utf-8",
+            )
+            subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    f'set -euo pipefail; source "{log_sh}"; source "{vb_sh}"; '
+                    f'patch_vendor_boot_header_cmdline "{header}" "androidboot.selinux=permissive"',
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            txt = header.read_text(encoding="utf-8")
+            self.assertIn("vendor_bootconfig=keep_me\n", txt)
+            cmd_line = [ln for ln in txt.splitlines() if ln.startswith("cmdline=")][0]
+            self.assertNotIn("verifiedbootstate=orange", cmd_line)
+            self.assertIn("androidboot.flash.locked=1", cmd_line)
+            self.assertIn("androidboot.verifiedbootstate=green", cmd_line)
+            self.assertIn("androidboot.vbmeta.device_state=locked", cmd_line)
+            self.assertIn("androidboot.selinux=permissive", cmd_line)
+            self.assertTrue(cmd_line.endswith("bootconfig"))
+            self.assertLess(cmd_line.index("androidboot.flash.locked=1"), cmd_line.index("bootconfig"))
+
+            # Idempotency check
+            subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    f'set -euo pipefail; source "{log_sh}"; source "{vb_sh}"; '
+                    f'patch_vendor_boot_header_cmdline "{header}" "androidboot.selinux=permissive"',
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(header.read_text(encoding="utf-8"), txt)
+
+            # Case 2: empty cmdline=
+            header2 = Path(tmp) / "header2"
+            header2.write_text("cmdline=\npagesize=4096\n", encoding="utf-8")
+            subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    f'set -euo pipefail; source "{log_sh}"; source "{vb_sh}"; '
+                    f'patch_vendor_boot_header_cmdline "{header2}"',
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            txt2 = header2.read_text(encoding="utf-8")
+            self.assertIn(
+                "cmdline=androidboot.flash.locked=1 androidboot.verifiedbootstate=green androidboot.vbmeta.device_state=locked\n",
+                txt2,
+            )
+
+    def test_vendor_boot_workflow_inputs_valid(self):
+        import re
+
+        wf = ROOT / ".github" / "workflows" / "vendor-boot.yml"
+        text = wf.read_text(encoding="utf-8")
+        declared = []
+        in_inputs = False
+        for line in text.splitlines():
+            if line == "    inputs:":
+                in_inputs = True
+                continue
+            if in_inputs:
+                if line.startswith("jobs:"):
+                    break
+                m = re.match(r"^      ([a-zA-Z0-9_-]+):$", line)
+                if m:
+                    declared.append(m.group(1))
+        self.assertEqual(len(declared), len(set(declared)))
+        self.assertLessEqual(len(declared), 25)
+        referenced = set(re.findall(r"inputs\.([a-zA-Z0-9_-]+)", text))
+        self.assertEqual(referenced - set(declared), set())
 
 
 if __name__ == "__main__":
