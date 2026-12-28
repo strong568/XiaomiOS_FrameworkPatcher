@@ -99,11 +99,60 @@ def _patch_shared_user_guard(file_path: Path, anchor: str, force_val: int) -> in
     return changed
 
 
+def _force_invoke_last_arg_const(
+    file_path: Path,
+    invoke_substr: str,
+    required_param_suffix: str,
+    const_val: int,
+) -> int:
+    """Register-agnostically force the last argument register of matching invoke-* calls to const_val."""
+    lines = file_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    out: list[str] = []
+    changed = 0
+
+    for line in lines:
+        st = line.strip()
+        if invoke_substr in st and st.startswith("invoke-"):
+            # Verify parameter list ends with expected type (e.g. 'I)' or 'Z)')
+            sig_m = re.search(r"->[^(]+\([^)]*\)", st)
+            if not sig_m or not sig_m.group(0).endswith(required_param_suffix):
+                out.append(line)
+                continue
+
+            reg = None
+            m_list = re.match(r"^invoke-[a-z-]+(?:/[a-z]+)?\s+\{([^}]*)\}", st)
+            if m_list:
+                body = m_list.group(1).strip()
+                if ".." in body:
+                    reg = body.split("..")[-1].strip()
+                elif body:
+                    reg = body.split(",")[-1].strip()
+
+            if reg and re.match(r"^[vp]\d+$", reg):
+                reg_num = int(reg[1:])
+                opcode = "const/4" if reg_num < 16 and -8 <= const_val <= 7 else "const/16"
+                const_line = f"{opcode} {reg}, 0x{const_val:x}"
+                prev_nonblank = ""
+                for prev in reversed(out):
+                    if prev.strip():
+                        prev_nonblank = prev.strip()
+                        break
+                if prev_nonblank != const_line:
+                    indent = re.match(r"^\s*", line).group(0)
+                    out.append(f"{indent}{const_line}")
+                    changed += 1
+        out.append(line)
+
+    if changed:
+        file_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+    return changed
+
+
 def patch_framework(decompile_dir: Path, api: int) -> int:
     total = 0
     print(f"[INFO] [SignatureBypass] Patching framework.jar (API {api})...")
 
-    # 1. ApkSignatureVerifier
+    # 1. ApkSignatureVerifier (register-agnostic last-arg forcing on verifyFull Z)
     f = find_smali_file(decompile_dir, "android/util/apk/ApkSignatureVerifier.smali")
     if f:
         total += force_method_return_const(f, "getMinimumSignatureSchemeVersionForTargetSdk", 0)
@@ -113,7 +162,7 @@ def patch_framework(decompile_dir: Path, api: int) -> int:
             "ApkSignatureVerifier;->verifyV3Signature",
             "ApkSignatureVerifier;->verifyV3AndBelowSignatures",
         ):
-            total += insert_line_before_all(f, verify_fn, "const/4 p3, 0x0")
+            total += _force_invoke_last_arg_const(f, verify_fn, "Z)", 0)
     else:
         print("[WARN] ApkSignatureVerifier.smali not found")
 
@@ -147,10 +196,15 @@ def patch_framework(decompile_dir: Path, api: int) -> int:
             total += force_method_return_const(f, "checkCapabilityRecover", 1)
             total += force_method_return_const(f, "hasAncestorOrSelf", 1)
 
-    # 5. PackageParser & ParsingPackageUtils
+    # 5. PackageParser & ParsingPackageUtils (register-agnostic unsafeGetCertsWithoutVerification last arg I)
     f = find_smali_file(decompile_dir, "android/content/pm/PackageParser.smali")
     if f:
-        total += insert_line_before_all(f, "ApkSignatureVerifier;->unsafeGetCertsWithoutVerification", "const/4 v1, 0x1")
+        total += _force_invoke_last_arg_const(
+            f,
+            "ApkSignatureVerifier;->unsafeGetCertsWithoutVerification(",
+            "I)",
+            1,
+        )
         total += _patch_shared_user_guard(f, "<manifest> specifies bad sharedUserId name", 1)
 
     f = find_smali_file(decompile_dir, "android/content/pm/PackageParser$PackageParserException.smali")
@@ -169,6 +223,11 @@ def patch_framework(decompile_dir: Path, api: int) -> int:
         if f:
             total += _patch_shared_user_guard(f, "<manifest> specifies bad sharedUserId name", 0)
 
+    # 6. Android 13 (API <= 33): allow hidden API whitelist check (from PenguinOS COREPATCH a13)
+    if api <= 33:
+        for f in find_smali_files_containing(decompile_dir, " isPackageWhitelistedForHiddenApis("):
+            total += force_method_return_const(f, "isPackageWhitelistedForHiddenApis", 1)
+
     print(f"[INFO] [SignatureBypass] framework.jar complete ({total} edits)")
     return total
 
@@ -177,14 +236,22 @@ def patch_services(decompile_dir: Path, api: int) -> int:
     total = 0
     print(f"[INFO] [SignatureBypass] Patching services.jar (API {api})...")
 
-    # 1. PackageManagerServiceUtils
+    # 1. PackageManagerServiceUtils + checkDowngrade across all com/android/server/pm/ classes
+    pm_patched: set[Path] = set()
     f = find_smali_file(decompile_dir, "com/android/server/pm/PackageManagerServiceUtils.smali")
     if f:
         total += force_method_return_void(f, "checkDowngrade")
         total += force_method_return_const(f, "verifySignatures", 0)
         total += force_method_return_const(f, "matchSignaturesCompat", 1)
+        pm_patched.add(f.resolve())
     else:
         print("[WARN] PackageManagerServiceUtils.smali not found")
+
+    for hit in find_smali_files_containing(decompile_dir, " checkDowngrade("):
+        norm = str(hit).replace("\\", "/")
+        if "/com/android/server/pm/" in norm and hit.resolve() not in pm_patched:
+            total += force_method_return_void(hit, "checkDowngrade")
+            pm_patched.add(hit.resolve())
 
     # 2. KeySetManagerService.shouldCheckUpgradeKeySetLocked
     f = find_smali_file(decompile_dir, "com/android/server/pm/KeySetManagerService.smali")
@@ -206,6 +273,13 @@ def patch_services(decompile_dir: Path, api: int) -> int:
         iph = hits[0] if hits else None
     if iph:
         total += _patch_shared_user_guard(iph, "->isLeavingSharedUser()Z", 1)
+
+    # 5. Android 13 (API <= 33): bypass AndroidPackage.isPersistent() check in pm/ (register-agnostic)
+    if api <= 33:
+        for hit in find_smali_files_containing(decompile_dir, "AndroidPackage;->isPersistent()Z"):
+            norm = str(hit).replace("\\", "/")
+            if "/com/android/server/pm/" in norm:
+                total += force_move_result_after_invoke(hit, "AndroidPackage;->isPersistent()Z", 0)
 
     print(f"[INFO] [SignatureBypass] services.jar complete ({total} edits)")
     return total
