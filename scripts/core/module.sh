@@ -120,7 +120,7 @@ EOF
         fi
     elif [ "$kaorios_mode" = "2.0.6.2" ]; then
         local k2062_payload="${WORK_DIR}/kaorios_2062_payload"
-        local k2062_tpl="${PROJECT_ROOT}/templates/kaorios-2062"
+        local k2062_tpl="${PROJECT_ROOT}/kaorios_toolbox_2062"
         if [ -d "$k2062_payload" ]; then
             log "Packaging KaoriosToolbox 2.0.6.2 (Stable) components (libkaoripif.so + APK + permissions + sepolicy + post-boot props)..."
             if [ -f "$k2062_payload/system/lib64/libkaoripif.so" ]; then

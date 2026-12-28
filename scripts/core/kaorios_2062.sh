@@ -132,13 +132,10 @@ prepare_kaorios_2062_assets() {
     local lib64_override="${KAORIOS_2062_LIB64_PATH:-}"
     local lib32_override="${KAORIOS_2062_LIB32_PATH:-}"
 
-    [ -z "$dex_override" ] && [ -f "$local_dir/classes.dex" ] && dex_override="$local_dir/classes.dex"
     [ -z "$apk_override" ] && [ -f "$local_dir/KaoriosToolbox.apk" ] && apk_override="$local_dir/KaoriosToolbox.apk"
     [ -z "$lib64_override" ] && [ -f "$local_dir/libkaoripif-arm64-v8a.so" ] && lib64_override="$local_dir/libkaoripif-arm64-v8a.so"
     [ -z "$lib32_override" ] && [ -f "$local_dir/libkaoripif-armeabi-v7a.so" ] && lib32_override="$local_dir/libkaoripif-armeabi-v7a.so"
 
-    _k2062_fetch_verified "classes.dex" "$KAORIOS_2062_DEX_URL" "$KAORIOS_2062_DEX_FALLBACK_URL" "$KAORIOS_2062_DEX_SHA256" \
-        "$cache_dir/classes.dex" "$dex_override" || return 1
     _k2062_fetch_verified "libkaoripif-arm64-v8a.so" "$KAORIOS_2062_LIB64_URL" "$KAORIOS_2062_LIB64_FALLBACK_URL" "$KAORIOS_2062_LIB64_SHA256" \
         "$cache_dir/libkaoripif-arm64-v8a.so" "$lib64_override" || return 1
     _k2062_fetch_verified "libkaoripif-armeabi-v7a.so" "$KAORIOS_2062_LIB32_URL" "$KAORIOS_2062_LIB32_FALLBACK_URL" "$KAORIOS_2062_LIB32_SHA256" \
@@ -154,6 +151,18 @@ prepare_kaorios_2062_assets() {
     else
         log "KaoriosToolbox 2.0.6.2 APK bundling disabled (--kaorios-apk-variant none)"
     fi
+
+    if [ -z "$dex_override" ] && [ -f "$local_dir/smali/android/security/kaorios/KaoriosHook.smali" ]; then
+        log "✓ Using vendored KaoriosToolbox 2.0.6.2 smali payload: $local_dir/smali"
+        export KAORIOS_2062_SMALI_DIR="$local_dir/smali"
+        export KAORIOS_2062_PAYLOAD_DIR="$payload_dir"
+        echo "2.0.6.2" > "$payload_dir/version.txt"
+        return 0
+    fi
+
+    [ -z "$dex_override" ] && [ -f "$local_dir/classes.dex" ] && dex_override="$local_dir/classes.dex"
+    _k2062_fetch_verified "classes.dex" "$KAORIOS_2062_DEX_URL" "$KAORIOS_2062_DEX_FALLBACK_URL" "$KAORIOS_2062_DEX_SHA256" \
+        "$cache_dir/classes.dex" "$dex_override" || return 1
 
     # Wrap classes.dex into a temporary JAR and disassemble via apktool
     local dex_jar="${WORK_DIR}/.kaorios_2062_classes.jar"

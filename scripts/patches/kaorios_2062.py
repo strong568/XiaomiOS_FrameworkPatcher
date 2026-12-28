@@ -550,7 +550,8 @@ def main() -> int:
     parser.add_argument(
         "--payload-smali",
         type=Path,
-        help="Disassembled v2.0.6.2 classes.dex directory (required for framework; optional ABI check for services)",
+        default=Path(__file__).resolve().parent.parent.parent / "kaorios_toolbox_2062" / "smali",
+        help="Disassembled v2.0.6.2 classes.dex directory (default: kaorios_toolbox_2062/smali)",
     )
     args = parser.parse_args()
 
@@ -560,11 +561,11 @@ def main() -> int:
 
     if args.target == "framework":
         if not args.payload_smali or not args.payload_smali.is_dir():
-            print("[ERROR] --payload-smali is required for --target framework", file=sys.stderr)
+            print(f"[ERROR] --payload-smali directory not found: {args.payload_smali}", file=sys.stderr)
             return 1
         patch_framework(args.dir, args.payload_smali)
     else:
-        patch_services(args.dir, args.payload_smali)
+        patch_services(args.dir, args.payload_smali if args.payload_smali and args.payload_smali.is_dir() else None)
     return 0
 
 

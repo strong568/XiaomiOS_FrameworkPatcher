@@ -1242,13 +1242,23 @@ class TestXiaomiOSPatchers(unittest.TestCase):
             # Idempotency check on services.jar
             self.assertEqual(kaorios_2062.patch_services(sv_root, payload), 0)
 
-            # ABI mismatch must fail loudly
+            # Verify ABI mismatch fails loudly
             bad_payload = t / "bad_payload"
             bad_hook = bad_payload / "smali" / "android" / "security" / "kaorios" / "KaoriosHook.smali"
             bad_hook.parent.mkdir(parents=True)
             bad_hook.write_text(".class public final Landroid/security/kaorios/KaoriosHook;\n", encoding="utf-8")
             with self.assertRaises(ValueError):
                 kaorios_2062.verify_payload_abi(sv_root, bad_payload)
+
+            # Verify real vendored kaorios_toolbox_2062/ matches all hook ABIs
+            vendored_dir = ROOT / "kaorios_toolbox_2062"
+            vendored_smali = vendored_dir / "smali"
+            self.assertTrue((vendored_dir / "com.kousei.kaorios.xml").is_file())
+            self.assertTrue((vendored_dir / "sepolicy.rule").is_file())
+            self.assertTrue((vendored_dir / "version.txt").is_file())
+            self.assertTrue((vendored_smali / "android" / "security" / "kaorios" / "KaoriosHook.smali").is_file())
+            self.assertEqual(kaorios_2062.verify_payload_abi(fw_root, vendored_smali), 5)
+            self.assertEqual(kaorios_2062.verify_payload_abi(sv_root, vendored_smali), 1)
 
 
 if __name__ == "__main__":
