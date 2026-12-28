@@ -1558,6 +1558,117 @@ class TestXiaomiOSPatchers(unittest.TestCase):
             self.assertNotEqual(res_bad.returncode, 0)
             self.assertFalse((bad_tools / "magiskboot").exists())
 
+    def test_lunaris_dolby_helper_and_module_packaging(self):
+        import hashlib
+
+        log_sh = ROOT / "scripts" / "core" / "logging.sh"
+        ld_sh = ROOT / "scripts" / "core" / "lunaris_dolby.sh"
+        mod_sh = ROOT / "scripts" / "core" / "module.sh"
+        man_sh = ROOT / "scripts" / "core" / "manifest.sh"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            fake_apk = t / "LunarisDolby.apk"
+            with zipfile.ZipFile(fake_apk, "w") as zf:
+                zf.writestr("AndroidManifest.xml", b"dolby-manifest")
+            privapp_xml = b'<permissions><privapp-permissions package="org.lunaris.dolby"/></permissions>\n'
+            hiddenapi_xml = b'<config><hidden-api-whitelisted-app package="org.lunaris.dolby"/></config>\n'
+
+            fake_zip = t / "LunarisDolby_ProjectZK.zip"
+            with zipfile.ZipFile(fake_zip, "w") as zf:
+                zf.write(fake_apk, "product/priv-app/LunarisDolby/LunarisDolby.apk")
+                zf.writestr("product/etc/permissions/privapp-permissions-dolby.xml", privapp_xml)
+                zf.writestr("product/etc/sysconfig/hiddenapi-whitelist-dolby.xml", hiddenapi_xml)
+
+            zip_sha = hashlib.sha256(fake_zip.read_bytes()).hexdigest()
+            apk_sha = hashlib.sha256(fake_apk.read_bytes()).hexdigest()
+            priv_sha = hashlib.sha256(privapp_xml).hexdigest()
+            hid_sha = hashlib.sha256(hiddenapi_xml).hexdigest()
+
+            def run_ld(cmd: str) -> subprocess.CompletedProcess:
+                return subprocess.run(
+                    ["bash", "-c", f'set -euo pipefail; source "{log_sh}"; source "{ld_sh}"; {cmd}'],
+                    capture_output=True,
+                    text=True,
+                )
+
+            # 1. API < 33 returns exit code 2
+            out_skip = t / "out_skip"
+            r_skip = run_ld(f'install_lunaris_dolby 32 "{out_skip}" "{fake_zip}"')
+            self.assertEqual(r_skip.returncode, 2, r_skip.stdout + r_skip.stderr)
+            self.assertFalse(out_skip.exists())
+
+            # 2. Local override on API 33 extracts all 3 files
+            out_local = t / "out_local"
+            r_local = run_ld(f'install_lunaris_dolby 33 "{out_local}" "{fake_zip}"')
+            self.assertEqual(r_local.returncode, 0, r_local.stdout + r_local.stderr)
+            self.assertTrue((out_local / "product/priv-app/LunarisDolby/LunarisDolby.apk").is_file())
+            self.assertEqual(
+                (out_local / "product/etc/permissions/privapp-permissions-dolby.xml").read_bytes(),
+                privapp_xml,
+            )
+            self.assertEqual(
+                (out_local / "product/etc/sysconfig/hiddenapi-whitelist-dolby.xml").read_bytes(),
+                hiddenapi_xml,
+            )
+
+            # 3. Primary URL fails -> falls back to materials mirror with SHA-256 verification
+            fb_tools = t / "fb_tools"
+            fb_out = t / "fb_out"
+            r_fb = run_ld(
+                f'TOOLS_DIR="{fb_tools}" '
+                f'LUNARIS_DOLBY_ZIP_SHA256="{zip_sha}" '
+                f'LUNARIS_DOLBY_APK_SHA256="{apk_sha}" '
+                f'LUNARIS_DOLBY_PRIVAPP_XML_SHA256="{priv_sha}" '
+                f'LUNARIS_DOLBY_HIDDENAPI_XML_SHA256="{hid_sha}" '
+                f'LUNARIS_DOLBY_URL="http://127.0.0.1:9/nonexistent" '
+                f'LUNARIS_DOLBY_FALLBACK_URL="file://{fake_zip}" '
+                f'install_lunaris_dolby 35 "{fb_out}"'
+            )
+            self.assertEqual(r_fb.returncode, 0, r_fb.stdout + r_fb.stderr)
+            self.assertIn("fallback mirror", r_fb.stdout + r_fb.stderr)
+            self.assertTrue((fb_out / "product/priv-app/LunarisDolby/LunarisDolby.apk").is_file())
+
+            # 4. Fallback SHA-256 mismatch fails cleanly
+            bad_tools = t / "bad_tools"
+            bad_out = t / "bad_out"
+            r_bad = run_ld(
+                f'TOOLS_DIR="{bad_tools}" '
+                f'LUNARIS_DOLBY_ZIP_SHA256="{"0" * 64}" '
+                f'LUNARIS_DOLBY_URL="http://127.0.0.1:9/nonexistent" '
+                f'LUNARIS_DOLBY_FALLBACK_URL="file://{fake_zip}" '
+                f'install_lunaris_dolby 35 "{bad_out}"'
+            )
+            self.assertNotEqual(r_bad.returncode, 0)
+            self.assertFalse((bad_tools / "LunarisDolby_ProjectZK.zip").exists())
+
+            # 5. Universal module packer bundles all 3 files under system/product/...
+            work_dir = t / "work"
+            work_dir.mkdir()
+            import shutil
+
+            shutil.copytree(out_local, work_dir / "lunaris_dolby_payload")
+            r_mod = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    f'set -euo pipefail; '
+                    f'export PROJECT_ROOT="{ROOT}" WORK_DIR="{work_dir}"; '
+                    f'source "{log_sh}"; source "{man_sh}"; source "{mod_sh}"; '
+                    f'create_universal_module 35 15 houji OS3.0.1 none lunaris_dolby local "" 0',
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(r_mod.returncode, 0, r_mod.stdout + r_mod.stderr)
+            zips = list(work_dir.glob("XiaomiOS-FrameworkPatcher-*.zip"))
+            self.assertEqual(len(zips), 1)
+            with zipfile.ZipFile(zips[0]) as zf:
+                names = set(zf.namelist())
+                self.assertIn("system/product/priv-app/LunarisDolby/LunarisDolby.apk", names)
+                self.assertIn("system/product/etc/permissions/privapp-permissions-dolby.xml", names)
+                self.assertIn("system/product/etc/sysconfig/hiddenapi-whitelist-dolby.xml", names)
+
 
 if __name__ == "__main__":
     unittest.main()
