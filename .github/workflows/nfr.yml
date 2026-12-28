@@ -62,7 +62,7 @@ on:
       disable_signature_verification:
         description: 'Also apply CorePatch Signature Verification Bypass (reuses repo signature_bypass.py)'
         required: false
-        default: false
+        default: true
         type: boolean
       fix_theme_reset:
         description: 'Also apply Xiaomi Theme & Font Auto-Reset Fix (when miui-framework/miui-services provided)'
