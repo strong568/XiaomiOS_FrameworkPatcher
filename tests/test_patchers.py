@@ -1669,6 +1669,80 @@ class TestXiaomiOSPatchers(unittest.TestCase):
                 self.assertIn("system/product/etc/permissions/privapp-permissions-dolby.xml", names)
                 self.assertIn("system/product/etc/sysconfig/hiddenapi-whitelist-dolby.xml", names)
 
+    def test_customize_dolby_hal_compat_check(self):
+        import re
+
+        cust_txt = (ROOT / "templates" / "universal-module" / "customize.sh").read_text(encoding="utf-8")
+        m = re.search(r"(check_dolby_hal_compat\(\) \{.*?\n\})", cust_txt, re.S)
+        self.assertIsNotNone(m, "check_dolby_hal_compat() not found in customize.sh")
+        fn_src = m.group(1)
+
+        def run_check(root_dir: Path) -> str:
+            res = subprocess.run(
+                [
+                    "sh",
+                    "-c",
+                    f'ui_print() {{ printf "%s\\n" "$1"; }}; {fn_src}; check_dolby_hal_compat',
+                ],
+                env={"DOLBY_CHECK_ROOT": str(root_dir), "PATH": "/usr/bin:/bin"},
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            return res.stdout + res.stderr
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+
+            # 1. Valid active UUID + matching library .so + stock Dolby app conflict notice
+            r1 = t / "r1"
+            (r1 / "vendor/etc").mkdir(parents=True)
+            (r1 / "vendor/lib64/soundfx").mkdir(parents=True)
+            (r1 / "product/priv-app/DolbyAtmos").mkdir(parents=True)
+            (r1 / "product/priv-app/LunarisDolby").mkdir(parents=True)
+            (r1 / "vendor/etc/audio_effects.xml").write_text(
+                '<audio_effects_conf>\n'
+                '  <libraries>\n'
+                '    <library name="dap" path="libswdap.so"/>\n'
+                '  </libraries>\n'
+                '  <effects>\n'
+                '    <effect name="dap" library="dap" uuid="9d4921da-8225-4f29-aefa-39537a04bcaa"/>\n'
+                '  </effects>\n'
+                '</audio_effects_conf>\n',
+                encoding="utf-8",
+            )
+            (r1 / "vendor/lib64/soundfx/libswdap.so").write_bytes(b"\x7fELF")
+            out1 = run_check(r1)
+            self.assertIn("FOUND UUID 9d4921da-8225-4f29-aefa-39537a04bcaa in /vendor/etc/audio_effects.xml (library=dap)", out1)
+            self.assertIn("FOUND (/vendor/lib64/soundfx/libswdap.so)", out1)
+            self.assertIn("Stock Dolby app/service detected (/product/priv-app/DolbyAtmos)", out1)
+
+            # 2. UUID found, but referenced .so missing
+            r2 = t / "r2"
+            (r2 / "vendor/etc").mkdir(parents=True)
+            (r2 / "vendor/etc/audio_effects.xml").write_text(
+                '<audio_effects_conf>\n'
+                '  <library path="libswdap_missing.so" name="dap"/>\n'
+                '  <effect name="dap" library="dap" uuid="9d4921da-8225-4f29-aefa-39537a04bcaa"/>\n'
+                '</audio_effects_conf>\n',
+                encoding="utf-8",
+            )
+            out2 = run_check(r2)
+            self.assertIn("FOUND UUID", out2)
+            self.assertIn("WARNING: Dolby library 'libswdap_missing.so'", out2)
+
+            # 3. Only commented-out UUID -> treated as NOT found (warns clearly)
+            r3 = t / "r3"
+            (r3 / "vendor/etc").mkdir(parents=True)
+            (r3 / "product/priv-app/LunarisDolby").mkdir(parents=True)
+            (r3 / "vendor/etc/audio_effects.xml").write_text(
+                '<!-- <effect name="dap" library="dap" uuid="9d4921da-8225-4f29-aefa-39537a04bcaa"/> -->\n',
+                encoding="utf-8",
+            )
+            out3 = run_check(r3)
+            self.assertIn("NOT found", out3)
+            self.assertNotIn("Stock Dolby app/service detected", out3)
+
 
 if __name__ == "__main__":
     unittest.main()
