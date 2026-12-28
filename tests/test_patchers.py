@@ -1965,6 +1965,116 @@ class TestXiaomiOSPatchers(unittest.TestCase):
             self.assertIn("sget-boolean v1, Lmiui/os/Build;->IS_INTERNATIONAL_BUILD:Z", pp_txt)
             self.assertEqual(miui_extras.patch_unlock_content_extension(ms), 0)
 
+    def test_cn_notification_fix_hyperos4_upgrades(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ms = Path(tmp) / "ms"
+
+            # DomesticPolicyManager.CN_DEFER_BROADCAST (register-agnostic v7)
+            dm = ms / "smali" / "com" / "miui" / "server" / "greeze" / "DomesticPolicyManager.smali"
+            dm.parent.mkdir(parents=True)
+            dm.write_text(
+                """.class public Lcom/miui/server/greeze/DomesticPolicyManager;
+.method public isDeferBroadcast(Ljava/lang/String;)Z
+    .locals 8
+    sget-object v5, Lcom/miui/server/greeze/DomesticPolicyManager;->CN_DEFER_BROADCAST:Ljava/util/List;
+    invoke-interface {v5, p1}, Ljava/util/List;->contains(Ljava/lang/Object;)Z
+    move-result v7
+    return v7
+.end method
+""",
+                encoding="utf-8",
+            )
+
+            # PolicyMaker ConfigManager.isGlobal (register-agnostic v4)
+            pmaker = ms / "smali" / "com" / "miui" / "server" / "greeze" / "power" / "PolicyMaker.smali"
+            pmaker.parent.mkdir(parents=True)
+            pmaker.write_text(
+                """.class public Lcom/miui/server/greeze/power/PolicyMaker;
+.method public apply()V
+    .locals 5
+    sget-boolean v4, Lcom/miui/server/greeze/power/ConfigManager;->isGlobal:Z
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+
+            # WakePathChecker & DeviceIdleControllerStubImpl gates
+            wp = ms / "smali" / "com" / "android" / "server" / "WakePathChecker.smali"
+            wp.parent.mkdir(parents=True)
+            wp.write_text(
+                """.class public Lcom/android/server/WakePathChecker;
+.method public check()Z
+    .locals 6
+    sget-boolean v5, Lmiui/os/Build;->IS_INTERNATIONAL_BUILD:Z
+    return v5
+.end method
+""",
+                encoding="utf-8",
+            )
+            di = ms / "smali" / "com" / "android" / "server" / "DeviceIdleControllerStubImpl.smali"
+            di.write_text(
+                """.class public Lcom/android/server/DeviceIdleControllerStubImpl;
+.method public check()Z
+    .locals 3
+    sget-boolean v2, Lmiui/os/Build;->IS_INTERNATIONAL_BUILD:Z
+    return v2
+.end method
+""",
+                encoding="utf-8",
+            )
+
+            # PolicyManager (non-v0 register v7) & PolicyManagerConfig (sCnModel)
+            pm = ms / "smali" / "com" / "miui" / "server" / "greeze" / "PolicyManager.smali"
+            pm.write_text(
+                """.class public Lcom/miui/server/greeze/PolicyManager;
+.method static constructor <clinit>()V
+    .locals 8
+    const/4 v7, 0x1
+    sput-boolean v7, Lcom/miui/server/greeze/PolicyManager;->CN_MODEL:Z
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+            pmc = ms / "smali" / "com" / "miui" / "server" / "greeze" / "PolicyManagerConfig.smali"
+            pmc.write_text(
+                """.class public Lcom/miui/server/greeze/PolicyManagerConfig;
+.method public static isCnModel()Z
+    .locals 4
+    sget-boolean v3, Lcom/miui/server/greeze/PolicyManagerConfig;->sCnModel:Z
+    return v3
+.end method
+.method public static setCnModel(Z)V
+    .locals 0
+    sput-boolean p0, Lcom/miui/server/greeze/PolicyManagerConfig;->sCnModel:Z
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+
+            # fcm_surgical mode patches DomesticPolicyManager, PolicyMaker, WakePathChecker, DeviceIdleControllerStubImpl
+            # and PRESERVES PolicyManager / PolicyManagerConfig
+            self.assertEqual(cn_notification_fix.patch_miui_services(ms, mode="fcm_surgical"), 4)
+            self.assertIn("const/4 v7, 0x0", dm.read_text())
+            self.assertIn("const/4 v4, 0x1", pmaker.read_text())
+            self.assertIn("const/4 v5, 0x1", wp.read_text())
+            self.assertIn("const/4 v2, 0x1", di.read_text())
+            self.assertNotIn("const/4 v7, 0x0", pm.read_text())
+            self.assertNotIn("const/4 v3, 0x0", pmc.read_text())
+            self.assertNotIn("const/4 p0, 0x0", pmc.read_text())
+            # Idempotent in fcm_surgical mode
+            self.assertEqual(cn_notification_fix.patch_miui_services(ms, mode="fcm_surgical"), 0)
+
+            # standard mode additionally forces PolicyManager.CN_MODEL and PolicyManagerConfig.sCnModel false (register-agnostic)
+            self.assertEqual(cn_notification_fix.patch_miui_services(ms, mode="standard"), 3)
+            self.assertIn("const/4 v7, 0x0", pm.read_text())
+            self.assertIn("const/4 v3, 0x0", pmc.read_text())
+            self.assertIn("const/4 p0, 0x0", pmc.read_text())
+            # Idempotent in standard mode
+            self.assertEqual(cn_notification_fix.patch_miui_services(ms, mode="standard"), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
