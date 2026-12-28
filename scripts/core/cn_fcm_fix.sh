@@ -7,23 +7,82 @@
 
 FCM_FIX_REPO="${FCM_FIX_REPO:-https://github.com/biplobsd/fcm_notification_fix.git}"
 FCM_FIX_TAG="${FCM_FIX_TAG:-v1.5}"
-FCM_FIX_ZIP_URL="${FCM_FIX_ZIP_URL:-https://github.com/biplobsd/fcm_notification_fix/releases/download/v1.5/HyperOS_FCM_OnTheFly_Fix-v1.5.zip}"
+FCM_FIX_DEFAULT_ZIP_URL="https://github.com/biplobsd/fcm_notification_fix/releases/download/v1.5/HyperOS_FCM_OnTheFly_Fix-v1.5.zip"
+FCM_FIX_ZIP_URL="${FCM_FIX_ZIP_URL:-${FCM_FIX_DEFAULT_ZIP_URL}}"
+FCM_FIX_ZIP_FALLBACK_URL="${FCM_FIX_ZIP_FALLBACK_URL:-https://github.com/strong568/XiaomiOS_FrameworkPatcher/releases/download/materials/HyperOS_FCM_OnTheFly_Fix-v1.5.zip}"
+FCM_FIX_ZIP_SHA256="${FCM_FIX_ZIP_SHA256:-bca7785926102109584a3bc1e6161ed99456b0700b90824f878d90c485037b19}"
 FCM_DEXLIB2_VER="3.0.9"
 FCM_GUAVA_VER="33.4.0-jre"
+
+_fcm_sha256() {
+    local f="$1"
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$f" | awk '{print $1}'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$f" | awk '{print $1}'
+    else
+        python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$f"
+    fi
+}
 
 # Download official HyperOS_FCM_OnTheFly_Fix-v1.5.zip (contains precompiled FcmWakeFilter.dex inside tools/patcher.jar + WebUI)
 ensure_fcm_fix_release_zip() {
     local tools_dir="${TOOLS_DIR:-${PROJECT_ROOT}/tools}"
     mkdir -p "$tools_dir"
     local zip_path="${tools_dir}/HyperOS_FCM_OnTheFly_Fix-${FCM_FIX_TAG}.zip"
+    local tmp="${zip_path}.part"
+    local check_pin=0
+    [ "$FCM_FIX_TAG" = "v1.5" ] && [ -n "$FCM_FIX_ZIP_SHA256" ] && check_pin=1
 
-    if [ ! -s "$zip_path" ]; then
-        log "Downloading HyperOS_FCM_OnTheFly_Fix-${FCM_FIX_TAG}.zip from biplobsd/fcm_notification_fix..."
-        curl -fsSL -L -o "$zip_path" "$FCM_FIX_ZIP_URL" || {
-            warn "Failed to download ${FCM_FIX_ZIP_URL}"
-            rm -f "$zip_path"
-            return 1
-        }
+    if [ -s "$zip_path" ]; then
+        if [ "$check_pin" -eq 0 ] || [ "$FCM_FIX_ZIP_URL" != "$FCM_FIX_DEFAULT_ZIP_URL" ] || [ "$(_fcm_sha256 "$zip_path")" = "$FCM_FIX_ZIP_SHA256" ]; then
+            FCM_RELEASE_ZIP="$zip_path"
+            return 0
+        fi
+        warn "Cached $(basename "$zip_path") SHA-256 mismatch; re-downloading..."
+        rm -f "$zip_path"
+    fi
+
+    local ok=0
+    local got_sha=""
+    log "Downloading HyperOS_FCM_OnTheFly_Fix-${FCM_FIX_TAG}.zip from biplobsd/fcm_notification_fix..."
+    rm -f "$tmp"
+    if curl -fsSL -L -o "$tmp" "$FCM_FIX_ZIP_URL" && [ -s "$tmp" ]; then
+        got_sha=$(_fcm_sha256 "$tmp")
+        if [ "$check_pin" -eq 1 ] && [ "$FCM_FIX_ZIP_URL" = "$FCM_FIX_DEFAULT_ZIP_URL" ] && [ "$got_sha" != "$FCM_FIX_ZIP_SHA256" ]; then
+            warn "SHA-256 mismatch on primary download of $(basename "$zip_path") (expected ${FCM_FIX_ZIP_SHA256}, got ${got_sha})"
+            rm -f "$tmp"
+        else
+            mv -f "$tmp" "$zip_path"
+            ok=1
+        fi
+    else
+        warn "Failed to download ${FCM_FIX_ZIP_URL}"
+        rm -f "$tmp"
+    fi
+
+    if [ "$ok" -eq 0 ] && [ -n "$FCM_FIX_ZIP_FALLBACK_URL" ] && [ "$FCM_FIX_ZIP_FALLBACK_URL" != "$FCM_FIX_ZIP_URL" ]; then
+        log "Trying fallback mirror for HyperOS_FCM_OnTheFly_Fix-${FCM_FIX_TAG}.zip (release materials)..."
+        rm -f "$tmp"
+        if curl -fsSL -L -o "$tmp" "$FCM_FIX_ZIP_FALLBACK_URL" && [ -s "$tmp" ]; then
+            got_sha=$(_fcm_sha256 "$tmp")
+            if [ "$check_pin" -eq 1 ] && [ "$got_sha" != "$FCM_FIX_ZIP_SHA256" ]; then
+                warn "SHA-256 mismatch on fallback mirror for $(basename "$zip_path") (expected ${FCM_FIX_ZIP_SHA256}, got ${got_sha})"
+                rm -f "$tmp"
+            else
+                mv -f "$tmp" "$zip_path"
+                log "✓ Verified $(basename "$zip_path") from fallback mirror (${got_sha:0:12}...)"
+                ok=1
+            fi
+        else
+            warn "Failed to download fallback mirror ${FCM_FIX_ZIP_FALLBACK_URL}"
+            rm -f "$tmp"
+        fi
+    fi
+
+    if [ "$ok" -eq 0 ]; then
+        warn "Failed to obtain HyperOS_FCM_OnTheFly_Fix-${FCM_FIX_TAG}.zip from primary or fallback mirror"
+        return 1
     fi
     FCM_RELEASE_ZIP="$zip_path"
     return 0

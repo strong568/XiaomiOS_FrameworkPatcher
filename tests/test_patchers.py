@@ -1278,6 +1278,59 @@ class TestXiaomiOSPatchers(unittest.TestCase):
             self.assertEqual(kaorios_2062.verify_payload_abi(fw_root, vendored_smali), 5)
             self.assertEqual(kaorios_2062.verify_payload_abi(sv_root, vendored_smali), 1)
 
+    def test_cn_fcm_fix_materials_fallback(self):
+        import hashlib
+
+        log_sh = ROOT / "scripts" / "core" / "logging.sh"
+        fcm_sh = ROOT / "scripts" / "core" / "cn_fcm_fix.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            fake_zip = t / "fcm.zip"
+            with zipfile.ZipFile(fake_zip, "w") as zf:
+                zf.writestr("tools/patcher.jar", b"dummy")
+            fake_sha = hashlib.sha256(fake_zip.read_bytes()).hexdigest()
+            tools_dir = t / "tools"
+
+            # 1. Primary fails -> falls back to materials mirror with matching SHA-256
+            res = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    f'set -euo pipefail; '
+                    f'source "{log_sh}"; source "{fcm_sh}"; '
+                    f'TOOLS_DIR="{tools_dir}" '
+                    f'FCM_FIX_ZIP_URL="http://127.0.0.1:9/nonexistent" '
+                    f'FCM_FIX_ZIP_FALLBACK_URL="file://{fake_zip}" '
+                    f'FCM_FIX_ZIP_SHA256="{fake_sha}" '
+                    f'ensure_fcm_fix_release_zip',
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("fallback mirror", res.stdout + res.stderr)
+            self.assertTrue((tools_dir / "HyperOS_FCM_OnTheFly_Fix-v1.5.zip").is_file())
+
+            # 2. Fallback SHA-256 mismatch -> fails cleanly and does not keep bad zip
+            bad_tools = t / "bad_tools"
+            res_bad = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    f'set -euo pipefail; '
+                    f'source "{log_sh}"; source "{fcm_sh}"; '
+                    f'TOOLS_DIR="{bad_tools}" '
+                    f'FCM_FIX_ZIP_URL="http://127.0.0.1:9/nonexistent" '
+                    f'FCM_FIX_ZIP_FALLBACK_URL="file://{fake_zip}" '
+                    f'FCM_FIX_ZIP_SHA256="{"0" * 64}" '
+                    f'ensure_fcm_fix_release_zip',
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(res_bad.returncode, 0)
+            self.assertFalse((bad_tools / "HyperOS_FCM_OnTheFly_Fix-v1.5.zip").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
