@@ -35,11 +35,11 @@ jobs:
             log "✓ Verified $name (${sha:0:12}...)"
           }
 
-          download_and_verify "$KAORIOS_2062_DEX_NAME"   "$KAORIOS_2062_DEX_URL"   "$KAORIOS_2062_DEX_SHA256"
-          download_and_verify "$KAORIOS_2062_APK_NAME"   "$KAORIOS_2062_APK_URL"   "$KAORIOS_2062_APK_SHA256"
-          download_and_verify "$KAORIOS_2062_LIB64_NAME" "$KAORIOS_2062_LIB64_URL" "$KAORIOS_2062_LIB64_SHA256"
-          download_and_verify "$KAORIOS_2062_LIB32_NAME" "$KAORIOS_2062_LIB32_URL" "$KAORIOS_2062_LIB32_SHA256"
-          download_and_verify "$MAGISK_APK_NAME"         "$MAGISK_APK_URL"         "$MAGISK_APK_SHA256"
+          download_and_verify "$KAORIOS_2062_DEX_NAME"           "$KAORIOS_2062_DEX_URL"   "$KAORIOS_2062_DEX_SHA256"
+          download_and_verify "$KAORIOS_2062_APK_FALLBACK_NAME"  "$KAORIOS_2062_APK_URL"   "$KAORIOS_2062_APK_SHA256"
+          download_and_verify "$KAORIOS_2062_LIB64_NAME"         "$KAORIOS_2062_LIB64_URL" "$KAORIOS_2062_LIB64_SHA256"
+          download_and_verify "$KAORIOS_2062_LIB32_NAME"         "$KAORIOS_2062_LIB32_URL" "$KAORIOS_2062_LIB32_SHA256"
+          download_and_verify "$MAGISK_APK_NAME"                 "$MAGISK_APK_URL"         "$MAGISK_APK_SHA256"
 
           log "Downloading raw ${LUNARIS_DOLBY_ZIP_NAME} source from Google Drive..."
           _k2062_download_one "LunarisDolby_ProjectZK_src.zip" "$LUNARIS_DOLBY_DEFAULT_URL" "$LUNARIS_DOLBY_ZIP_SHA256" "$RUNNER_TEMP/LunarisDolby_ProjectZK_src.zip"
@@ -74,7 +74,7 @@ jobs:
 
           gh release upload materials -R "${{ github.repository }}" --clobber \
             "$OUT_DIR/classes.dex" \
-            "$OUT_DIR/kaoriostoolbox-release.1.apk" \
+            "$OUT_DIR/kaoriostoolbox-v2.0.6.2-release.apk" \
             "$OUT_DIR/libkaoripif-arm64-v8a.so" \
             "$OUT_DIR/libkaoripif-armeabi-v7a.so" \
             "$OUT_DIR/Magisk-v31.1.apk" \
