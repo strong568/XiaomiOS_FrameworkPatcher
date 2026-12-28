@@ -7,7 +7,8 @@ Bộ công cụ tự động patch framework hợp nhất dành cho **mọi phi�
 | Tính năng | Phạm vi Android | Tệp JAR cần thiết | Mô tả |
 | :--- | :---: | :--- | :--- |
 | **Signature Verification Bypass (CorePatch)** | A12 – A17+ | `framework.jar`, `services.jar`, `miui-services.jar` | Cài APK chưa ký / ký lại / hạ cấp phiên bản, hỗ trợ register-agnostic xuyên suốt MIUI 13/14 & HyperOS 1/2/3/4 |
-| **Kaorios Toolbox 2.0.6.4 (Mới nhất)** | A12 – A17+ | `framework.jar`, `services.jar` | Play Integrity Fix, KeyMint / StrongBox / Leaf Attestation, 4-ABI `libkaoripif.so` (16 KB aligned), `sepolicy.rule`, HMA / HideDev / SpoofInstaller — chạy qua engine [`hzzmonetvn/Kaorios-Patcher`](https://github.com/hzzmonetvn/Kaorios-Patcher) & kiểm chứng `verify` trước khi đóng module |
+| **Kaorios Toolbox 2.0.6.2 (Ổn định — Mặc định, khuyên dùng)** | A12 – A17+ | `framework.jar`, `services.jar` | Tham khảo bộ hook [`PenguinOS/KouseiPatcher`](https://github.com/lth1503ahihi/PenguinOS/tree/hyperos4-test/bin/package/KouseiPatcher) kết hợp payload/APK/lib `v2.0.6.2` chính chủ từ [`hzzmonetvn/Kaorios-Toolbox`](https://github.com/hzzmonetvn/Kaorios-Toolbox/releases/tag/v2.0.6.2) (kiểm chứng SHA-256, `libkaoripif-*.so` khớp từng byte với PenguinOS): vá register-agnostic 6 hook (`Instrumentation`, `ApplicationPackageManager`, `AndroidKeyStoreKeyPairGeneratorSpi`, `AndroidKeyStoreSpi`, `SystemServer`), tự di chuyển vào `smali_classes<N+1>` chống tràn DEX, kiểm chứng ABI `KaoriosHook`, đóng gói APK + `com.kousei.kaorios.xml` + `sepolicy.rule` + `resetprop` an toàn sau boot |
+| **Kaorios Toolbox 2.0.6.4 (Beta / chưa ổn định)** | A12 – A17+ | `framework.jar`, `services.jar` | Play Integrity Fix, KeyMint / StrongBox / Leaf Attestation, 4-ABI `libkaoripif.so` (16 KB aligned), `sepolicy.rule`, HMA / HideDev / SpoofInstaller — chạy qua engine [`hzzmonetvn/Kaorios-Patcher`](https://github.com/hzzmonetvn/Kaorios-Patcher) & kiểm chứng `verify` trước khi đóng module |
 | **Kaorios Toolbox 1.0.9 (Legacy)** | A12 – A17+ | `framework.jar` | Bản cổ điển gọn nhẹ (chỉ cần `framework.jar`): chèn 361 class `com/android/internal/util/kaorios`, vá 4 hook (`ApplicationPackageManager`, `Instrumentation`, `KeyStore2`, `AndroidKeyStoreSpi`) + đóng gói sẵn `KaoriosToolbox.apk` 1.0.9 & `privapp_whitelist` |
 | **CN Notification & FCM Fix (ROM CN)** | A12 – A17+ | `services.jar`, `miui-services.jar` | Khi đầu vào là ROM nội địa Trung Quốc (`--rom-region cn`), tự động áp dụng **FCM Surgical Engine v1.5** (từ [`biplobsd/fcm_notification_fix`](https://github.com/biplobsd/fcm_notification_fix)): vá động `FcmWakeFilter` + 6 lớp chống tắt tiếng âm báo, mở khóa `GreezeManagerService` / `AurogonFilterManager` GMS shield & giữ nguyên `PolicyManager.CN_MODEL` tiết kiệm pin, nhúng sẵn **WebUI** (KernelSU/APatch/Magisk) + script runtime gỡ tường lửa PowerKeeper `gms_wall`, whitelist Doze/AppOps/cgroup và gửi `GCM_RECONNECT` sau khi khởi động (tự động fallback sang Smali nếu layout ROM cũ hơn) |
 | **Fix Theme & Font Auto-Reset (DRM)** | A12 – A17+ | `miui-framework.jar`, `miui-services.jar` | Sửa triệt để lỗi Xiaomi tự reset theme `.mtz` / font ngoài về mặc định (cả Global & CN): gỡ lệnh gọi `DrmBroadcast` trong `ActivityManagerServiceImpl`, vô hiệu hóa `DrmBroadcast.broadcast()`, `ThemeReceiver.onReceive()` & `ValidateThemeTask.doInBackground()`, đồng thời ép `DrmManager.isLegal()` → `DRM_SUCCESS` & `isPermanentRights()` → `true` (không xóa class nên không gây `NoClassDefFoundError`) |
@@ -28,12 +29,25 @@ Bộ công cụ tự động patch framework hợp nhất dành cho **mọi phi�
 
 ### 1. Chạy qua GitHub Actions (Khuyên dùng — không cần cài đặt)
 1. Vào tab **Actions** → chọn **XiaomiOS Universal Framework Patcher (MIUI / HyperOS A12+)** → **Run workflow**.
-2. Chọn `android_version` (`auto` tự nhận diện từ DEX hoặc chọn tay `12` .. `17`), `rom_region` (`cn` cho ROM Trung Quốc / `global` cho ROM Quốc tế), `kaorios_version` (`2.0.6.4` mới nhất / `1.0.9` legacy / `none`), `cn_notification_mode` (`fcm_surgical` khuyên dùng / `standard` / `off`), bật `fix_theme_reset`, nhập `device_codename`, `rom_version` và link tải các file `.jar` (hỗ trợ link trực tiếp hoặc Google Drive).
+2. Chọn `android_version` (`auto` tự nhận diện từ DEX hoặc chọn tay `12` .. `17`), `rom_region` (`cn` cho ROM Trung Quốc / `global` cho ROM Quốc tế), `kaorios_mode` (`2.0.6.2` ổn định — mặc định / `2.0.6.4-*` beta / `1.0.9` legacy / `none`), `cn_notification_mode` (`fcm_surgical` khuyên dùng / `standard` / `off`), bật `fix_theme_reset`, nhập `device_codename`, `rom_version` và link tải các file `.jar` (hỗ trợ link trực tiếp hoặc Google Drive).
 3. Tích chọn các tính năng cần dùng → chờ build xong và tải file `XiaomiOS-FrameworkPatcher-*.zip` tại **Releases** hoặc **Artifacts**.
 
 ### 2. Chạy dòng lệnh (Linux / WSL / macOS)
 ```bash
-# Ví dụ dùng Kaorios Toolbox 2.0.6.4 + CN FCM Surgical Fix + Fix Theme Auto-Reset:
+# Ví dụ dùng Kaorios Toolbox 2.0.6.2 (ổn định — khuyên dùng) + CN FCM Surgical Fix + Fix Theme Auto-Reset:
+./patcher.sh \
+  --android auto \
+  --rom-region cn \
+  --cn-notification-mode fcm_surgical \
+  --device munch \
+  --version OS4.0.1 \
+  --work-dir ./work \
+  --disable-signature-verification \
+  --kaorios 2.0.6.2 \
+  --fix-theme-reset \
+  --disable-secure-flag
+
+# Hoặc dùng Kaorios Toolbox 2.0.6.4 (beta / chưa ổn định):
 ./patcher.sh \
   --android auto \
   --rom-region cn \
@@ -67,11 +81,12 @@ Xem đầy đủ tùy chọn bằng `./patcher.sh --help`.
 
 ## An toàn chống Bootloop
 - Tự động giữ nguyên byte-exact các tệp `res/*.mime.types` sau `apktool b` (tránh crash `MediaProvider` trên HyperOS/A15+).
-- Tự động xử lý `invoke-custom` trên Android 15 (API 35), kiểm chứng `LinkageVerifier` cho FCM Surgical Engine v1.5 và `kaorios-patcher verify` cho Kaorios 2.0.6.4.
+- Tự động xử lý `invoke-custom` trên Android 15 (API 35), kiểm chứng `LinkageVerifier` cho FCM Surgical Engine v1.5, ABI `KaoriosHook` cho Kaorios 2.0.6.2 và `kaorios-patcher verify` cho Kaorios 2.0.6.4.
 - Module `customize.sh` tự kiểm tra JAR rỗng, tự chọn `libkaoripif.so` theo 4 ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`), đặt SELinux context chuẩn và dọn sạch ART/dalvik-cache.
 - `post-fs-data.sh` giữ no-op để tránh bootloop sớm trên HyperOS/MIUI/Oplus; `service.sh` (kèm `cn_fcm_boot.sh` khi bật CN Notification Fix) chỉ chạy sau `sys.boot_completed=1`.
 
 ## Tham khảo & Ghi nhận
+- [lth1503ahihi/PenguinOS — KouseiPatcher](https://github.com/lth1503ahihi/PenguinOS/tree/hyperos4-test/bin/package/KouseiPatcher) (tham khảo bộ hook & cấu hình KaoriosToolbox 2.0.6.2 cho HyperOS 4)
 - [hzzmonetvn/Kaorios-Toolbox](https://github.com/hzzmonetvn/Kaorios-Toolbox) & [Manual Patch Guide (2.0.6.4+)](https://github.com/hzzmonetvn/Kaorios-Toolbox/blob/main/docs/guide/manual.md)
 - [hzzmonetvn/Kaorios-Patcher](https://github.com/hzzmonetvn/Kaorios-Patcher)
 - [biplobsd/fcm_notification_fix](https://github.com/biplobsd/fcm_notification_fix) (MIT License — HyperOS FCM OnTheFly Fix v1.5)

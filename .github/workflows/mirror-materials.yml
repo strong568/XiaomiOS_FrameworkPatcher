@@ -1,0 +1,65 @@
+name: Mirror KaoriosToolbox 2.0.6.2 to materials release
+
+on:
+  workflow_dispatch:
+
+jobs:
+  mirror:
+    name: Upload v2.0.6.2 backup assets to materials
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download & verify KaoriosToolbox 2.0.6.2 assets
+        run: |
+          set -euo pipefail
+          source scripts/core/logging.sh
+          source scripts/core/kaorios_2062.sh
+
+          OUT_DIR="$RUNNER_TEMP/kaorios_2062_mirror"
+          mkdir -p "$OUT_DIR"
+
+          download_and_verify() {
+            local name="$1"
+            local url="$2"
+            local sha="$3"
+            local dest="$OUT_DIR/$name"
+            log "Downloading $name..."
+            _k2062_download_one "$name" "$url" "$sha" "$dest"
+            log "✓ Verified $name (${sha:0:12}...)"
+          }
+
+          download_and_verify "$KAORIOS_2062_DEX_NAME"   "$KAORIOS_2062_DEX_URL"   "$KAORIOS_2062_DEX_SHA256"
+          download_and_verify "$KAORIOS_2062_APK_NAME"   "$KAORIOS_2062_APK_URL"   "$KAORIOS_2062_APK_SHA256"
+          download_and_verify "$KAORIOS_2062_LIB64_NAME" "$KAORIOS_2062_LIB64_URL" "$KAORIOS_2062_LIB64_SHA256"
+          download_and_verify "$KAORIOS_2062_LIB32_NAME" "$KAORIOS_2062_LIB32_URL" "$KAORIOS_2062_LIB32_SHA256"
+
+          ls -lh "$OUT_DIR"
+          sha256sum "$OUT_DIR"/*
+
+      - name: Upload verified assets to release 'materials'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="$RUNNER_TEMP/kaorios_2062_mirror"
+
+          if ! gh release view materials -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create materials -R "${{ github.repository }}" \
+              --title "materials" \
+              --notes "Pinned backup assets for XiaomiOS_FrameworkPatcher"
+          fi
+
+          gh release upload materials -R "${{ github.repository }}" --clobber \
+            "$OUT_DIR/classes.dex" \
+            "$OUT_DIR/kaoriostoolbox-release.1.apk" \
+            "$OUT_DIR/libkaoripif-arm64-v8a.so" \
+            "$OUT_DIR/libkaoripif-armeabi-v7a.so"
+
+          echo "=== Updated materials release assets ==="
+          gh release view materials -R "${{ github.repository }}" --json assets \
+            --jq '.assets[] | "\(.name)\t\(.size) bytes\t\(.digest)"'

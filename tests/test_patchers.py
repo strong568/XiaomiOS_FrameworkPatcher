@@ -23,6 +23,7 @@ import fix_theme_reset
 import hyperos4_systemui_mods
 import invoke_custom_a15
 import kaorios_109
+import kaorios_2062
 import settings_helper
 import signature_bypass
 import systemui_plugin_mod
@@ -1079,6 +1080,175 @@ class TestXiaomiOSPatchers(unittest.TestCase):
         referenced = set(re.findall(r"inputs\.([a-zA-Z0-9_-]+)", text))
         missing = referenced - set(declared)
         self.assertEqual(missing, set(), f"Workflow references undeclared inputs: {sorted(missing)}")
+
+
+    def test_kaorios_2062_hooks_relocation_abi_and_idempotency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            # Fake disassembled v2.0.6.2 payload
+            payload = t / "payload"
+            hook_file = payload / "smali" / "android" / "security" / "kaorios" / "KaoriosHook.smali"
+            hook_file.parent.mkdir(parents=True)
+            hook_file.write_text(
+                """.class public final Landroid/security/kaorios/KaoriosHook;
+.method public static initContext(Landroid/content/Context;)V
+    .locals 0
+    return-void
+.end method
+.method public static hasSystemFeature(Ljava/lang/String;I)Ljava/lang/Boolean;
+    .locals 1
+    const/4 v0, 0x0
+    return-object v0
+.end method
+.method public static initGenerateSoftwareKeyPair(Ljava/lang/Object;)Ljava/security/KeyPair;
+    .locals 1
+    const/4 v0, 0x0
+    return-object v0
+.end method
+.method public static CertificateChainIfNeeded([Ljava/security/cert/Certificate;)[Ljava/security/cert/Certificate;
+    .locals 0
+    return-object p0
+.end method
+.method public static declared-synchronized initSystemServer()V
+    .locals 0
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+            helper = payload / "smali" / "com" / "kousei" / "framework" / "Helper.smali"
+            helper.parent.mkdir(parents=True)
+            helper.write_text(".class public Lcom/kousei/framework/Helper;\n", encoding="utf-8")
+
+            # Fake framework.jar tree with smali_classes3 (so payload goes into smali_classes4)
+            fw_root = t / "fw"
+            (fw_root / "smali_classes3").mkdir(parents=True)
+
+            inst = fw_root / "smali" / "android" / "app" / "Instrumentation.smali"
+            inst.parent.mkdir(parents=True)
+            inst.write_text(
+                """.class public Landroid/app/Instrumentation;
+.method public static newApplication(Ljava/lang/Class;Landroid/content/Context;)Landroid/app/Application;
+    .locals 1
+    const/4 v0, 0x0
+    return-object v0
+.end method
+.method public newApplication(Ljava/lang/ClassLoader;Ljava/lang/String;Landroid/content/Context;)Landroid/app/Application;
+    .locals 1
+    const/4 v0, 0x0
+    return-object v0
+.end method
+""",
+                encoding="utf-8",
+            )
+            apm = fw_root / "smali" / "android" / "app" / "ApplicationPackageManager.smali"
+            apm.write_text(
+                """.class public Landroid/app/ApplicationPackageManager;
+.method public hasSystemFeature(Ljava/lang/String;I)Z
+    .locals 0
+    const/4 v0, 0x0
+    return v0
+.end method
+""",
+                encoding="utf-8",
+            )
+            apm_inner = fw_root / "smali" / "android" / "app" / "ApplicationPackageManager$1.smali"
+            apm_inner.write_text(".class Landroid/app/ApplicationPackageManager$1;\n", encoding="utf-8")
+
+            # Use .locals 18 to verify we preserve >15 locals (fixing PenguinOS hardcoded .locals 15 bug)
+            # AND emit invoke-static/range {p0 .. p0}
+            kpg = fw_root / "smali_classes2" / "android" / "security" / "keystore2" / "AndroidKeyStoreKeyPairGeneratorSpi.smali"
+            kpg.parent.mkdir(parents=True)
+            kpg.write_text(
+                """.class public Landroid/security/keystore2/AndroidKeyStoreKeyPairGeneratorSpi;
+.method public generateKeyPair()Ljava/security/KeyPair;
+    .locals 18
+    const/4 v0, 0x0
+    return-object v0
+.end method
+""",
+                encoding="utf-8",
+            )
+
+            # Arbitrary registers (v6, v7, v8) instead of PenguinOS hardcoded (v2, v3, v4)
+            spi = fw_root / "smali_classes2" / "android" / "security" / "keystore2" / "AndroidKeyStoreSpi.smali"
+            spi.write_text(
+                """.class public Landroid/security/keystore2/AndroidKeyStoreSpi;
+.method public engineGetCertificateChain(Ljava/lang/String;)[Ljava/security/cert/Certificate;
+    .locals 9
+    const/4 v8, 0x0
+    aput-object v6, v7, v8
+    return-object v7
+.end method
+""",
+                encoding="utf-8",
+            )
+
+            edits_fw = kaorios_2062.patch_framework(fw_root, payload)
+            # 2 (Instrumentation overloads) + 1 (APM) + 1 (KeyPairGen) + 1 (KeyStoreSpi) = 5
+            self.assertEqual(edits_fw, 5)
+
+            # Payload & hooked classes relocated into fresh smali_classes4
+            cls4 = fw_root / "smali_classes4"
+            self.assertTrue((cls4 / "android" / "security" / "kaorios" / "KaoriosHook.smali").is_file())
+            self.assertTrue((cls4 / "com" / "kousei" / "framework" / "Helper.smali").is_file())
+            self.assertTrue((cls4 / "android" / "app" / "ApplicationPackageManager.smali").is_file())
+            self.assertTrue((cls4 / "android" / "app" / "ApplicationPackageManager$1.smali").is_file())
+            self.assertTrue((cls4 / "android" / "app" / "Instrumentation.smali").is_file())
+            self.assertTrue((cls4 / "android" / "security" / "keystore2" / "AndroidKeyStoreKeyPairGeneratorSpi.smali").is_file())
+            self.assertTrue((cls4 / "android" / "security" / "keystore2" / "AndroidKeyStoreSpi.smali").is_file())
+            self.assertFalse(apm.exists())
+
+            inst_txt = (cls4 / "android" / "app" / "Instrumentation.smali").read_text(encoding="utf-8")
+            self.assertIn("invoke-static {p1}, Landroid/security/kaorios/KaoriosHook;->initContext(Landroid/content/Context;)V", inst_txt)
+            self.assertIn("invoke-static {p3}, Landroid/security/kaorios/KaoriosHook;->initContext(Landroid/content/Context;)V", inst_txt)
+
+            apm_txt = (cls4 / "android" / "app" / "ApplicationPackageManager.smali").read_text(encoding="utf-8")
+            self.assertIn(".locals 1", apm_txt)
+            self.assertIn("invoke-static {p1, p2}, Landroid/security/kaorios/KaoriosHook;->hasSystemFeature(Ljava/lang/String;I)Ljava/lang/Boolean;", apm_txt)
+
+            kpg_txt = (cls4 / "android" / "security" / "keystore2" / "AndroidKeyStoreKeyPairGeneratorSpi.smali").read_text(encoding="utf-8")
+            self.assertIn(".locals 18", kpg_txt)
+            self.assertIn("invoke-static/range {p0 .. p0}, Landroid/security/kaorios/KaoriosHook;->initGenerateSoftwareKeyPair(Ljava/lang/Object;)Ljava/security/KeyPair;", kpg_txt)
+
+            spi_txt = (cls4 / "android" / "security" / "keystore2" / "AndroidKeyStoreSpi.smali").read_text(encoding="utf-8")
+            self.assertIn("invoke-static {v7}, Landroid/security/kaorios/KaoriosHook;->CertificateChainIfNeeded([Ljava/security/cert/Certificate;)[Ljava/security/cert/Certificate;", spi_txt)
+            self.assertIn("move-result-object v7", spi_txt)
+
+            # Idempotency check on framework.jar
+            self.assertEqual(kaorios_2062.patch_framework(fw_root, payload), 0)
+
+            # services.jar SystemServer.run hook
+            sv_root = t / "sv"
+            ss = sv_root / "smali_classes2" / "com" / "android" / "server" / "SystemServer.smali"
+            ss.parent.mkdir(parents=True)
+            ss.write_text(
+                """.class public final Lcom/android/server/SystemServer;
+.method private run()V
+    .locals 2
+    invoke-direct {p0, v0}, Lcom/android/server/SystemServer;->startOtherServices(Lcom/android/server/utils/TimingsTraceAndSlog;)V
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+            self.assertEqual(kaorios_2062.patch_services(sv_root, payload), 1)
+            ss_txt = ss.read_text(encoding="utf-8")
+            self.assertIn("invoke-static {}, Landroid/security/kaorios/KaoriosHook;->initSystemServer()V", ss_txt)
+            self.assertLess(
+                ss_txt.index("initSystemServer()V"),
+                ss_txt.index("startOtherServices("),
+            )
+            # Idempotency check on services.jar
+            self.assertEqual(kaorios_2062.patch_services(sv_root, payload), 0)
+
+            # ABI mismatch must fail loudly
+            bad_payload = t / "bad_payload"
+            bad_hook = bad_payload / "smali" / "android" / "security" / "kaorios" / "KaoriosHook.smali"
+            bad_hook.parent.mkdir(parents=True)
+            bad_hook.write_text(".class public final Landroid/security/kaorios/KaoriosHook;\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                kaorios_2062.verify_payload_abi(sv_root, bad_payload)
 
 
 if __name__ == "__main__":
