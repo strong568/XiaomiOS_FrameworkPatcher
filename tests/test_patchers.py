@@ -24,6 +24,7 @@ import hyperos4_systemui_mods
 import invoke_custom_a15
 import kaorios_109
 import kaorios_2062
+import patch_vbmeta
 import settings_helper
 import signature_bypass
 import systemui_plugin_mod
@@ -1475,6 +1476,33 @@ class TestXiaomiOSPatchers(unittest.TestCase):
         self.assertLessEqual(len(declared), 25)
         referenced = set(re.findall(r"inputs\.([a-zA-Z0-9_-]+)", text))
         self.assertEqual(referenced - set(declared), set())
+
+    def test_patch_vbmeta_flags_and_validation(self):
+        # Valid AVB0 image with flags=0x00 -> 0x03
+        raw = b"AVB0" + b"\x00" * 119 + b"\x00" + b"\x00" * 132
+        patched, old_f, new_f, changed = patch_vbmeta.patch_vbmeta_bytes(raw)
+        self.assertTrue(changed)
+        self.assertEqual((old_f, new_f), (0x00, 0x03))
+        self.assertEqual(patched[123], 0x03)
+
+        # Idempotent when already 0x03
+        patched2, old_f2, new_f2, changed2 = patch_vbmeta.patch_vbmeta_bytes(patched)
+        self.assertFalse(changed2)
+        self.assertEqual((old_f2, new_f2), (0x03, 0x03))
+        self.assertEqual(patched2, patched)
+
+        # Preserves upper reserved bits (e.g. 0x10 -> 0x13) and upgrades 0x02 -> 0x03
+        raw_upper = b"AVB0" + b"\x00" * 119 + b"\x12" + b"\x00" * 132
+        patched_u, old_u, new_u, changed_u = patch_vbmeta.patch_vbmeta_bytes(raw_upper)
+        self.assertTrue(changed_u)
+        self.assertEqual((old_u, new_u), (0x12, 0x13))
+        self.assertEqual(patched_u[123], 0x13)
+
+        # Rejects invalid magic or truncated input
+        with self.assertRaises(ValueError):
+            patch_vbmeta.patch_vbmeta_bytes(b"NOPE" + b"\x00" * 200)
+        with self.assertRaises(ValueError):
+            patch_vbmeta.patch_vbmeta_bytes(b"AVB0" + b"\x00" * 50)
 
 
 if __name__ == "__main__":
