@@ -1,0 +1,140 @@
+name: Vendor Fstab & vendor_boot Patcher
+
+on:
+  workflow_dispatch:
+    inputs:
+      fstab_url:
+        description: 'Direct/GDrive URL to vendor/etc/fstab.* (e.g. fstab.qcom, fstab.mt6897)'
+        required: false
+        type: string
+      fstab_remove_avb:
+        description: 'Remove AVB flags (avb, avb=*, avb_keys=*) from fstab.* (default: ON)'
+        required: false
+        default: true
+        type: boolean
+      fstab_dfe:
+        description: 'Disable Force Encryption (fileencryption -> fileencryptable) in fstab.*'
+        required: false
+        default: false
+        type: boolean
+      fstab_full_rw:
+        description: 'Full RW in fstab.* (comment out overlay lines except camera/audio/sensor)'
+        required: false
+        default: false
+        type: boolean
+      vendor_boot_url:
+        description: 'Direct/GDrive URL to stock vendor_boot.img (patches header cmdline via magiskboot)'
+        required: false
+        type: string
+      vendor_boot_cmdline:
+        description: 'Extra cmdline flags to merge/override (empty = default locked/green/vbmeta locked flags)'
+        required: false
+        type: string
+
+jobs:
+  patch-vendor:
+    name: Patch fstab.* / vendor_boot.img
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl unzip python3 python3-pip
+          pip3 install --break-system-packages gdown || pip3 install gdown
+
+      - name: Cache magiskboot
+        uses: actions/cache@v4
+        with:
+          path: tools/magiskboot
+          key: xiaomios-magiskboot-v31.1-${{ runner.os }}
+
+      - name: Download inputs & patch
+        env:
+          FSTAB_URL: ${{ inputs.fstab_url }}
+          FSTAB_REMOVE_AVB: ${{ inputs.fstab_remove_avb }}
+          FSTAB_DFE: ${{ inputs.fstab_dfe }}
+          FSTAB_FULL_RW: ${{ inputs.fstab_full_rw }}
+          VB_URL: ${{ inputs.vendor_boot_url }}
+          VB_CMDLINE: ${{ inputs.vendor_boot_cmdline }}
+        run: |
+          set -euo pipefail
+          mkdir -p work tools
+          chmod +x scripts/core/*.sh
+
+          download_file() {
+            local url="$1"
+            local out="$2"
+            local min_sz="${3:-100}"
+            if echo "$url" | grep -q "drive.google.com"; then
+              local fid
+              fid=$(echo "$url" | sed -n 's|.*/d/\([^/?]*\).*|\1|p')
+              if [ -n "$fid" ]; then
+                gdown -O "$out" "$fid"
+              else
+                gdown -O "$out" "$url"
+              fi
+            else
+              curl -fsSL -L -o "$out" "$url"
+            fi
+            local sz
+            sz=$(stat -c %s "$out")
+            echo "✓ Downloaded $out (${sz} bytes)"
+            if [ "$sz" -lt "$min_sz" ]; then
+              echo "❌ Error: $out looks too small (${sz} bytes)"
+              exit 1
+            fi
+          }
+
+          if [ -z "$FSTAB_URL" ] && [ -z "$VB_URL" ]; then
+            echo "❌ Error: Provide at least one of fstab_url or vendor_boot_url."
+            exit 1
+          fi
+
+          if [ -n "$FSTAB_URL" ]; then
+            FSTAB_NAME=$(basename "${FSTAB_URL%%\?*}")
+            case "$FSTAB_NAME" in
+              fstab.*) ;;
+              *) FSTAB_NAME="fstab.vendor" ;;
+            esac
+            download_file "$FSTAB_URL" "work/${FSTAB_NAME}" 50
+
+            F_ARGS=(--in "work/${FSTAB_NAME}" --out "work/${FSTAB_NAME}_patched")
+            if [ "$FSTAB_REMOVE_AVB" = "true" ]; then
+              F_ARGS+=(--remove-avb)
+            else
+              F_ARGS+=(--no-remove-avb)
+            fi
+            [ "$FSTAB_DFE" = "true" ] && F_ARGS+=(--dfe)
+            [ "$FSTAB_FULL_RW" = "true" ] && F_ARGS+=(--full-rw)
+
+            python3 scripts/patches/vendor_fstab.py "${F_ARGS[@]}" | tee -a work/build.log
+            diff -u "work/${FSTAB_NAME}" "work/${FSTAB_NAME}_patched" > "work/${FSTAB_NAME}_diff.txt" || true
+          fi
+
+          if [ -n "$VB_URL" ]; then
+            download_file "$VB_URL" "work/vendor_boot.img" 1000000
+            source scripts/core/logging.sh
+            source scripts/core/vendor_boot.sh
+            PROJECT_ROOT="$PWD" WORK_DIR="$PWD/work" TOOLS_DIR="$PWD/tools" \
+              patch_vendor_boot_image \
+                "work/vendor_boot.img" \
+                "work/vendor_boot_patched.img" \
+                "$VB_CMDLINE" \
+                "work/vendor_boot_cmdline_diff.txt" 2>&1 | tee -a work/build.log
+          fi
+
+      - name: Upload patched partition artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaomios-vendor-boot-patch-${{ github.run_id }}
+          path: |
+            work/fstab.*_patched
+            work/fstab.*_diff.txt
+            work/vendor_boot_patched.img
+            work/vendor_boot_cmdline_diff.txt
+            work/build.log
+          retention-days: 14

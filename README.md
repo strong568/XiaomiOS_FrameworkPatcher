@@ -24,6 +24,8 @@ Bộ công cụ tự động patch framework hợp nhất dành cho **mọi phi�
 | **Disable Secure Flag** | A12 – A17+ | `services.jar`, `miui-services.jar` | Cho phép chụp ảnh / quay màn hình trong ứng dụng chặn bảo mật |
 | **Add Gboard & Enhanced Keyboard** | A12 – A17+ | `miui-services.jar`, `miui-framework.jar` | Thay thế bàn phím Baidu mặc định trên ROM CN bằng Gboard + mở khóa `InputMethodServiceInjector.isImeSupport` (bật thanh nâng bàn phím / clipboard cho Gboard & IME bên thứ 3) |
 | **FakeGApps (microG)** | A12 – A17+ | `services.jar` | Patch chữ ký riêng cho người dùng microG (tùy chọn bật thủ công) |
+| **`vendor/etc/fstab.*` Patcher** *(workflow riêng)* | A12 – A17+ | `fstab.*` | **Mặc định** gỡ cờ AVB (`avb`, `avb=*`, `avb_keys=*`); tùy chọn **DFE** (`fileencryption` → `fileencryptable`) và **Full RW** (comment dòng `overlay` cả cột 1 & cột 3, giữ nguyên `camera`/`audio`/`sensor`). *Lưu ý: xuất artifact phân vùng (`*_patched`), không mount qua Magisk/KSU.* |
+| **`vendor_boot.img` cmdline Patcher** *(workflow riêng)* | A12 – A17+ | `vendor_boot.img` | Unpack/repack bằng `magiskboot` (`topjohnwu/Magisk v31.1`, verify SHA-256) và chèn cờ `cmdline` (mặc định: `androidboot.flash.locked=1 androidboot.verifiedbootstate=green androidboot.vbmeta.device_state=locked`, hỗ trợ ghi đè/bổ sung an toàn trước `bootconfig` chỉ trên dòng `^cmdline=`). |
 
 ## Cách sử dụng
 
