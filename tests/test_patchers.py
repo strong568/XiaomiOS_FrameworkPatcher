@@ -2544,6 +2544,167 @@ class TestXiaomiOSPatchers(unittest.TestCase):
                 self.assertEqual(zf.namelist(), ["classes.dex", "classes2.dex", "classes3.dex"])
                 self.assertEqual(zf.read("classes3.dex"), b"dex\n039\x00native")
 
+    def test_nfr_settings_sepolicy_and_apk_protection_remove(self):
+        import importlib.util
+        import struct
+
+        nfr_spec = importlib.util.spec_from_file_location(
+            "nfr_patcher", ROOT / "scripts" / "patches" / "nfr_patcher.py"
+        )
+        nfr_mod = importlib.util.module_from_spec(nfr_spec)
+        assert nfr_spec.loader is not None
+        nfr_spec.loader.exec_module(nfr_mod)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+
+            # 1) Section 6: other_personal_settings.xml insertion + xmlns:settings + idempotency
+            other_xml = t / "other_personal_settings.xml"
+            other_xml.write_text(
+                """<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
+    <PreferenceCategory
+        android:title="@string/miui_special_feature"
+        android:key="special_feature_category">
+    </PreferenceCategory>
+</PreferenceScreen>
+""",
+                encoding="utf-8",
+            )
+            self.assertTrue(nfr_mod.patch_other_personal_settings_xml(other_xml))
+            out_txt = other_xml.read_text(encoding="utf-8")
+            self.assertIn('xmlns:settings="http://schemas.android.com/apk/res-auto"', out_txt)
+            self.assertIn('android:key="nativeforgerom_settings"', out_txt)
+            self.assertIn("com.android.settings.NativeForge.SpoofSettingsFragment", out_txt)
+            self.assertFalse(nfr_mod.patch_other_personal_settings_xml(other_xml))
+
+            # 2) Section 6.3: public.xml allocation & attr lookup
+            pub_xml = t / "public.xml"
+            pub_xml.write_text(
+                """<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <public type="attr" name="showRightArrow" id="0x7f0409ab" />
+    <public type="xml" name="existing_pref" id="0x7f160010" />
+</resources>
+""",
+                encoding="utf-8",
+            )
+            self.assertEqual(nfr_mod.lookup_attr_id(pub_xml, "showRightArrow"), 0x7F0409AB)
+            self.assertEqual(nfr_mod.register_public_xml_id(pub_xml, "xml", "nativeforgerom_settings"), "0x7f160011")
+            # Idempotent re-lookup
+            self.assertEqual(nfr_mod.register_public_xml_id(pub_xml, "xml", "nativeforgerom_settings"), "0x7f160011")
+
+            # 3) AXML RES_XML_RESOURCE_MAP_TYPE (0x0180) remap
+            resmap_body = struct.pack("<II", 0x010101E1, 0x7F0408FB)
+            resmap_chunk = struct.pack("<HHI", 0x0180, 8, 8 + len(resmap_body)) + resmap_body
+            fake_axml = struct.pack("<HHI", 0x0003, 8, 8 + len(resmap_chunk)) + resmap_chunk
+            remapped = nfr_mod.remap_axml_res_id(fake_axml, 0x7F0408FB, 0x7F0409AB)
+            self.assertEqual(struct.unpack_from("<I", remapped, 8 + 8 + 4)[0], 0x7F0409AB)
+
+            # 4) Section 8.2: system_ext_sepolicy.cil in-place replacement (no duplicate rule)
+            cil_in = t / "system_ext_sepolicy.cil"
+            cil_out = t / "system_ext_sepolicy.cil.out"
+            cil_in.write_text(
+                "(allow init system_perf_init_exec (file (read open execute)))\n",
+                encoding="utf-8",
+            )
+            active, edits = nfr_mod.patch_system_ext_sepolicy_cil(cil_in, cil_out, fallback_if_missing=True)
+            self.assertEqual(active, "system_perf_init_exec")
+            self.assertEqual(edits, 1)
+            cil_lines = cil_out.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(cil_lines), 1)
+            self.assertIn("execute_no_trans", cil_lines[0])
+            # Idempotent
+            self.assertEqual(nfr_mod.patch_system_ext_sepolicy_cil(cil_out, cil_out, fallback_if_missing=True)[1], 0)
+
+            # 4b) Section 8.2 fallback type when system_perf_init_exec missing
+            cil_fb_in = t / "cil_fb.cil"
+            cil_fb_out = t / "cil_fb.cil.out"
+            cil_fb_in.write_text(
+                "(typeattributeset file_type (foo_exec))\n(typeattributeset exec_type (foo_exec))\n",
+                encoding="utf-8",
+            )
+            active_fb, _ = nfr_mod.patch_system_ext_sepolicy_cil(cil_fb_in, cil_fb_out, fallback_if_missing=True)
+            self.assertEqual(active_fb, "nativeforgerom_helper_exec")
+            fb_txt = cil_fb_out.read_text(encoding="utf-8")
+            self.assertIn("(type nativeforgerom_helper_exec)", fb_txt)
+            self.assertIn("(roletype object_r nativeforgerom_helper_exec)", fb_txt)
+            self.assertIn("(typeattributeset file_type (nativeforgerom_helper_exec foo_exec))", fb_txt)
+            self.assertIn("(typeattributeset system_file_type (nativeforgerom_helper_exec))", fb_txt)
+
+            # 5) Section 8.3: file_contexts & fs_config (auto-detects leading slash)
+            fc = t / "system_ext_file_contexts"
+            fc.write_text("/system_ext/xbin/foo u:object_r:system_file:s0\n", encoding="utf-8")
+            self.assertEqual(nfr_mod.patch_system_ext_file_contexts(fc, fc, "system_perf_init_exec"), 1)
+            self.assertIn("/system_ext/xbin/nativeforgehelper u:object_r:system_perf_init_exec:s0", fc.read_text())
+            self.assertEqual(nfr_mod.patch_system_ext_file_contexts(fc, fc, "system_perf_init_exec"), 0)
+
+            fs_no_slash = t / "fs_no_slash"
+            fs_no_slash.write_text("system_ext/xbin/foo 0 0 0755\n", encoding="utf-8")
+            self.assertEqual(nfr_mod.patch_system_ext_fs_config(fs_no_slash, fs_no_slash), 1)
+            self.assertIn("\nsystem_ext/xbin/nativeforgehelper 0 0 0755\n", fs_no_slash.read_text())
+            self.assertEqual(nfr_mod.patch_system_ext_fs_config(fs_no_slash, fs_no_slash), 0)
+
+            fs_slash = t / "fs_slash"
+            fs_slash.write_text("/system_ext/xbin/foo 0 0 0755\n", encoding="utf-8")
+            self.assertEqual(nfr_mod.patch_system_ext_fs_config(fs_slash, fs_slash), 1)
+            self.assertIn("\n/system_ext/xbin/nativeforgehelper 0 0 0755\n", fs_slash.read_text())
+
+            # 6) signature_bypass apk_protection_remove leaves ApkSignatureVerifier & checkDowngrade untouched
+            fw = t / "apr_fw"
+            (fw / "smali" / "android" / "util" / "apk").mkdir(parents=True)
+            (fw / "smali" / "android" / "content" / "pm").mkdir(parents=True)
+            asv = fw / "smali" / "android" / "util" / "apk" / "ApkSignatureVerifier.smali"
+            asv_orig = """.class public Landroid/util/apk/ApkSignatureVerifier;
+.method public static getMinimumSignatureSchemeVersionForTargetSdk(I)I
+    .locals 1
+    const/4 v0, 0x2
+    return v0
+.end method
+"""
+            asv.write_text(asv_orig, encoding="utf-8")
+            sd = fw / "smali" / "android" / "content" / "pm" / "SigningDetails.smali"
+            sd.write_text(
+                """.class public Landroid/content/pm/SigningDetails;
+.method public checkCapability(Landroid/content/pm/SigningDetails;I)Z
+    .locals 1
+    const/4 v0, 0x0
+    return v0
+.end method
+""",
+                encoding="utf-8",
+            )
+            self.assertEqual(signature_bypass.patch_framework(fw, 36, mode="apk_protection_remove"), 1)
+            self.assertEqual(asv.read_text(encoding="utf-8"), asv_orig)
+            self.assertIn("const/4 v0, 0x1", sd.read_text(encoding="utf-8"))
+
+            sv = t / "apr_sv"
+            (sv / "smali" / "com" / "android" / "server" / "pm").mkdir(parents=True)
+            pmsu = sv / "smali" / "com" / "android" / "server" / "pm" / "PackageManagerServiceUtils.smali"
+            pmsu_orig = """.class public Lcom/android/server/pm/PackageManagerServiceUtils;
+.method public static checkDowngrade(Lcom/android/server/pm/parsing/pkg/AndroidPackage;Landroid/content/pm/PackageInfoLite;)V
+    .locals 1
+    const/4 v0, 0x1
+    return-void
+.end method
+"""
+            pmsu.write_text(pmsu_orig, encoding="utf-8")
+            rpu = sv / "smali" / "com" / "android" / "server" / "pm" / "ReconcilePackageUtils.smali"
+            rpu.write_text(
+                """.class public Lcom/android/server/pm/ReconcilePackageUtils;
+.method static constructor <clinit>()V
+    .locals 1
+    const/4 v0, 0x0
+    sput-boolean v0, Lcom/android/server/pm/ReconcilePackageUtils;->ALLOW_NON_PRELOADS_SYSTEM_SHAREDUIDS:Z
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+            self.assertEqual(signature_bypass.patch_services(sv, 36, mode="apk_protection_remove"), 1)
+            self.assertEqual(pmsu.read_text(encoding="utf-8"), pmsu_orig)
+            self.assertIn("const/4 v0, 0x1", rpu.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,6 +13,8 @@ NFR_FALLBACK_BASE="${NFR_FALLBACK_BASE:-https://github.com/strong568/XiaomiOS_Fr
 # Pinned SHA-256 digests (byte-identical on upstream V1.0 and repo NFR fallback release)
 NFR_PATCHER_ZIP_SHA256="ab70e9eeb471b769ff03b02de434c72ef620ce17144f7e59c72830a7ecf2059b"
 NFR_CLASSES_NATIVE_SHA256="bd7aafd443bb839ac1102241744c4a760021a9fb0ec24bdc485f9058a4d017d9"
+NFR_CLASSES_SETTINGS_SHA256="2c2219499ceec4a7cb5f8d763c7ab975070be092aa4ed0a3ff0e3129f3bcb79b"
+NFR_SETTINGS_XML_SHA256="16a5ff9cc553a1868c05b7c1448b3ba92543bff88a542f9c7c7a163f91e3d414"
 NFR_LIB_SHA256="8934f313fc4e9befae047333fcd8d88bd77b904822cb27038cc8b4b5cc12eabf"
 NFR_HELPER_SHA256="6d82fc8e92089ce24226636ec4d24deb15655d7a7473d37d24fa4ae53588c1df"
 NFR_INIT_RC_SHA256="de261cba06773d2e2e3b46d8e5445617fc337026edd035e2e10aa349bdd81125"
@@ -102,6 +104,8 @@ ensure_nfr_assets() {
 
     unzip -qo "$zip_path" \
         "NativeForgeRomFiles/classesNative.dex" \
+        "NativeForgeRomFiles/classesSettings.dex" \
+        "NativeForgeRomFiles/nativeforgerom_settings.xml" \
         "NativeForgeRomFiles/libnativeforge.so" \
         "NativeForgeRomFiles/nativeforgehelper" \
         "NativeForgeRomFiles/init.nativeforge.ext.rc" \
@@ -115,6 +119,8 @@ ensure_nfr_assets() {
     local base="$NFR_ASSETS_DIR/NativeForgeRomFiles"
     if [ -z "$custom_url" ]; then
         [ "$(_nfr_sha256 "$base/classesNative.dex")" = "$NFR_CLASSES_NATIVE_SHA256" ] || { err "[NFR] classesNative.dex SHA-256 mismatch"; return 1; }
+        [ "$(_nfr_sha256 "$base/classesSettings.dex")" = "$NFR_CLASSES_SETTINGS_SHA256" ] || { err "[NFR] classesSettings.dex SHA-256 mismatch"; return 1; }
+        [ "$(_nfr_sha256 "$base/nativeforgerom_settings.xml")" = "$NFR_SETTINGS_XML_SHA256" ] || { err "[NFR] nativeforgerom_settings.xml SHA-256 mismatch"; return 1; }
         [ "$(_nfr_sha256 "$base/libnativeforge.so")" = "$NFR_LIB_SHA256" ] || { err "[NFR] libnativeforge.so SHA-256 mismatch"; return 1; }
         [ "$(_nfr_sha256 "$base/nativeforgehelper")" = "$NFR_HELPER_SHA256" ] || { err "[NFR] nativeforgehelper SHA-256 mismatch"; return 1; }
         [ "$(_nfr_sha256 "$base/init.nativeforge.ext.rc")" = "$NFR_INIT_RC_SHA256" ] || { err "[NFR] init.nativeforge.ext.rc SHA-256 mismatch"; return 1; }
@@ -128,7 +134,7 @@ ensure_nfr_assets() {
 
     export NFR_FILES_DIR="$base"
     export NFR_TEMPLATE_DIR="$base/module_template"
-    log "[NFR] ✓ Prepared NativeForgeRom assets (classesNative.dex, libnativeforge.so, nativeforgehelper, init.nativeforge.ext.rc, NFR-Manager.apk)"
+    log "[NFR] ✓ Prepared NativeForgeRom assets (classesNative.dex, classesSettings.dex, nativeforgerom_settings.xml, libnativeforge.so, nativeforgehelper, init.nativeforge.ext.rc, NFR-Manager.apk)"
     return 0
 }
 
@@ -148,6 +154,10 @@ export_nfr_inside_rom() {
     cp "${NFR_FILES_DIR}/NFR-Manager.apk" "$out_dir/NFR-Manager/NFR-Manager.apk"
     chmod 0755 "$out_dir/system_ext/xbin/nativeforgehelper"
 
+    if [ -f "${WORK_DIR}/Settings_patched.apk" ]; then
+        mkdir -p "$out_dir/system_ext/priv-app/Settings"
+        cp "${WORK_DIR}/Settings_patched.apk" "$out_dir/system_ext/priv-app/Settings/Settings.apk"
+    fi
     if [ -f "${WORK_DIR}/miui-services_patched.jar" ]; then
         mkdir -p "$out_dir/system_ext/framework"
         cp "${WORK_DIR}/miui-services_patched.jar" "$out_dir/system_ext/framework/miui-services.jar"
@@ -160,6 +170,38 @@ export_nfr_inside_rom() {
         mkdir -p "$out_dir/system/priv-app/PowerKeeper"
         cp "${WORK_DIR}/PowerKeeper_patched.apk" "$out_dir/system/priv-app/PowerKeeper/PowerKeeper.apk"
     fi
+    if [ -f "${WORK_DIR}/nfr_config_out/system_ext_sepolicy.cil" ]; then
+        mkdir -p "$out_dir/system_ext/etc/selinux"
+        cp "${WORK_DIR}/nfr_config_out/system_ext_sepolicy.cil" "$out_dir/system_ext/etc/selinux/system_ext_sepolicy.cil"
+    fi
+    if [ -f "${WORK_DIR}/nfr_config_out/system_ext_file_contexts" ] || [ -f "${WORK_DIR}/nfr_config_out/system_ext_fs_config" ]; then
+        mkdir -p "$out_dir/config"
+        [ -f "${WORK_DIR}/nfr_config_out/system_ext_file_contexts" ] && cp "${WORK_DIR}/nfr_config_out/system_ext_file_contexts" "$out_dir/config/"
+        [ -f "${WORK_DIR}/nfr_config_out/system_ext_fs_config" ] && cp "${WORK_DIR}/nfr_config_out/system_ext_fs_config" "$out_dir/config/"
+    fi
+
+    cat > "$out_dir/FINALIZE_ROM.txt" <<'EOF'
+NativeForgeRom (NFR) Inside-ROM Finalization Checklist (Manual Guide Sections 5, 7, 8, 9)
+=========================================================================================
+1. Replace system/framework/framework.jar & services.jar (0644, 0:0).
+2. Copy runtime files:
+   - system/lib64/libnativeforge.so             (0644, 0:0)
+   - system_ext/xbin/nativeforgehelper          (0755, 0:0)
+   - system_ext/etc/init/init.nativeforge.ext.rc (0644, 0:0)
+3. If Settings_patched.apk is included:
+   - Replace system_ext/priv-app/Settings/Settings.apk (0644, 0:0)
+   - DELETE system_ext/priv-app/Settings/oat/
+4. SELinux & metadata (Section 8):
+   - Replace system_ext/etc/selinux/system_ext_sepolicy.cil (0644, 0:0)
+   - Replace config/system_ext_file_contexts & config/system_ext_fs_config
+   - NOTE: precompiled_sepolicy (Section 8.1) requires ARM64 Android `magiskpolicy`:
+     magiskpolicy --load precompiled_sepolicy \
+       "allow init system_perf_init_exec file { ioctl read getattr lock map execute open watch watch_reads execute_no_trans }" \
+       --save precompiled_sepolicy_patched
+     (Or remove stale odm/etc/selinux/precompiled_sepolicy* so init recompiles from *.cil on boot.)
+5. Remove stale ART/ODEX/VDEX/fsv_meta/prof for framework & services under:
+   system/framework/{,arm,arm64,oat} and system_ext/framework/{,oat}.
+EOF
 
     log "[NFR] ✓ Exported Inside-ROM files -> $out_dir"
 }
@@ -211,6 +253,10 @@ EOF
     if [ -f "${WORK_DIR}/PowerKeeper_patched.apk" ]; then
         mkdir -p "$stage/system/priv-app/PowerKeeper"
         cp "${WORK_DIR}/PowerKeeper_patched.apk" "$stage/system/priv-app/PowerKeeper/PowerKeeper.apk"
+    fi
+    if [ -f "${WORK_DIR}/Settings_patched.apk" ]; then
+        mkdir -p "$stage/system/system_ext/priv-app/Settings"
+        cp "${WORK_DIR}/Settings_patched.apk" "$stage/system/system_ext/priv-app/Settings/Settings.apk"
     fi
 
     if [ "$cn_fcm_enabled" = "1" ] && [ -f "${PROJECT_ROOT}/templates/cn-fcm/cn_fcm_boot.sh" ]; then

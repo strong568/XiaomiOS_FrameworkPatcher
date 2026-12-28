@@ -59,11 +59,23 @@ on:
         required: false
         default: true
         type: boolean
-      disable_signature_verification:
-        description: 'Also apply CorePatch Signature Verification Bypass (reuses repo signature_bypass.py)'
+      signature_mode:
+        description: 'Signature mode (required for patched Settings.apk): corepatch (full bypass, default), apk_protection_remove (minimal for ROM apps), or none'
+        required: true
+        default: 'corepatch'
+        type: choice
+        options:
+          - 'corepatch'
+          - 'apk_protection_remove'
+          - 'none'
+      settings_apk_url:
+        description: 'Optional Direct/GDrive URL to stock Settings.apk (Section 6: inserts NFR menu + nativeforgerom_settings.xml + classesSettings.dex)'
         required: false
-        default: true
-        type: boolean
+        type: string
+      sepolicy_config_urls:
+        description: 'Optional URL(s) to system_ext_sepolicy.cil, system_ext_file_contexts, system_ext_fs_config (comma/space separated; Section 8.2-8.3)'
+        required: false
+        type: string
       fix_theme_reset:
         description: 'Also apply Xiaomi Theme & Font Auto-Reset Fix (when miui-framework/miui-services provided)'
         required: false
@@ -125,16 +137,18 @@ jobs:
             tools/fcm-host
           key: xiaomios-nfr-v1.0-fcm1.5-${{ runner.os }}-${{ hashFiles('tools/versions.lock') }}
 
-      - name: Download stock JARs & optional APKs
+      - name: Download stock JARs & optional APKs/SELinux configs
         env:
           FW_URL: ${{ inputs.framework_url }}
           SV_URL: ${{ inputs.services_url }}
           MS_URL: ${{ inputs.miui_services_url }}
           MF_URL: ${{ inputs.miui_framework_url }}
           PK_URL: ${{ inputs.powerkeeper_url }}
+          SET_URL: ${{ inputs.settings_apk_url }}
+          SEP_URLS: ${{ inputs.sepolicy_config_urls }}
         run: |
           set -euo pipefail
-          mkdir -p work
+          mkdir -p work work/nfr_config_in
 
           download_file() {
             local url="$1"
@@ -166,6 +180,40 @@ jobs:
           [ -n "$MS_URL" ] && download_file "$MS_URL" "work/miui-services.jar"
           [ -n "$MF_URL" ] && download_file "$MF_URL" "work/miui-framework.jar"
           [ -n "$PK_URL" ] && download_file "$PK_URL" "work/PowerKeeper.apk"
+          [ -n "$SET_URL" ] && download_file "$SET_URL" "work/Settings.apk"
+
+          if [ -n "$SEP_URLS" ]; then
+            IFS=', ' read -r -a _sep_list <<< "$SEP_URLS"
+            _sidx=0
+            for _su in "${_sep_list[@]}"; do
+              [ -z "$_su" ] && continue
+              _sidx=$((_sidx + 1))
+              _stmp="work/.dl_sep_${_sidx}"
+              rm -rf "$_stmp" && mkdir -p "$_stmp"
+              _sname=$(basename "${_su%%\?*}")
+              if echo "$_su" | grep -q "drive.google.com"; then
+                _fid=$(echo "$_su" | sed -n 's|.*/d/\([^/?]*\).*|\1|p')
+                if [ -n "$_fid" ]; then
+                  gdown -O "${_stmp}/" "$_fid" >&2 || gdown -O "${_stmp}/${_sname}" "$_fid" >&2
+                else
+                  gdown -O "${_stmp}/" "$_su" >&2 || gdown -O "${_stmp}/${_sname}" "$_su" >&2
+                fi
+              else
+                (cd "$_stmp" && curl -fsSL -L -OJ "$_su" >&2) || curl -fsSL -L -o "${_stmp}/${_sname}" "$_su" >&2
+              fi
+              _sf=$(find "$_stmp" -maxdepth 1 -type f | head -n 1)
+              [ -n "$_sf" ] && [ -s "$_sf" ] || { echo "❌ Failed downloading SELinux/config file: $_su"; exit 1; }
+              _sb=$(basename "$_sf")
+              case "$_sb" in
+                *sepolicy*.cil)   mv -f "$_sf" "work/nfr_config_in/system_ext_sepolicy.cil" ;;
+                *file_contexts*)  mv -f "$_sf" "work/nfr_config_in/system_ext_file_contexts" ;;
+                *fs_config*)      mv -f "$_sf" "work/nfr_config_in/system_ext_fs_config" ;;
+                *)                echo "⚠️ Unrecognized SELinux/config file name '$_sb' (expected *.cil, *file_contexts*, or *fs_config*)"; exit 1 ;;
+              esac
+              echo "✓ Staged SELinux/config file: $_sb"
+              rm -rf "$_stmp"
+            done
+          fi
 
       - name: Patch with NativeForgeRom (NFR) + optional repo patches
         env:
@@ -174,7 +222,7 @@ jobs:
           DEVICE_CODENAME: ${{ inputs.device_codename }}
           ROM_VERSION: ${{ inputs.rom_version }}
           OPT_SECURE: ${{ inputs.disable_secure_flag }}
-          OPT_SIG: ${{ inputs.disable_signature_verification }}
+          SIG_MODE: ${{ inputs.signature_mode }}
           OPT_THEME: ${{ inputs.fix_theme_reset }}
           CN_MODE: ${{ inputs.cn_notification_mode }}
           OUTPUT_MODE: ${{ inputs.output_mode }}
@@ -242,6 +290,10 @@ jobs:
             esac
           fi
 
+          if [ -f "$WORK_DIR/Settings.apk" ] && [ "$SIG_MODE" = "none" ]; then
+            warn "Patched Settings.apk requires signature_mode=corepatch or apk_protection_remove!"
+          fi
+
           # 1. Run optional repo patches first via patcher.sh --no-module
           #    (Never pass --disable-secure-flag or --kaorios here so NFR stays the single owner)
           EXTRA_ARGS=()
@@ -249,9 +301,11 @@ jobs:
           CN_FCM_FLAG=0
 
           [ "$OPT_SECURE" = "true" ] && FEATURES_CSV="${FEATURES_CSV},nfr_disable_secure_flag"
-          if [ "$OPT_SIG" = "true" ]; then
+          if [ "$SIG_MODE" = "corepatch" ]; then
             EXTRA_ARGS+=(--disable-signature-verification)
             FEATURES_CSV="${FEATURES_CSV},disable_signature_verification"
+          elif [ "$SIG_MODE" = "apk_protection_remove" ]; then
+            FEATURES_CSV="${FEATURES_CSV},apk_protection_remove"
           fi
           if [ "$OPT_THEME" = "true" ] && { [ -f "$WORK_DIR/miui-framework.jar" ] || [ -f "$WORK_DIR/miui-services.jar" ]; }; then
             EXTRA_ARGS+=(--fix-theme-reset)
@@ -278,11 +332,12 @@ jobs:
               "${EXTRA_ARGS[@]}" | tee "$WORK_DIR/repo_patches.log"
           fi
 
-          # 2. Apply NFR patches to framework.jar (on top of framework_patched.jar if produced above)
+          # 2. Apply NFR patches (+ apk_protection_remove if selected) to framework.jar
           IN_FW="$WORK_DIR/framework_patched.jar"
           [ ! -f "$IN_FW" ] && IN_FW="$WORK_DIR/framework.jar"
           FW_DIR=$(decompile_jar "$IN_FW")
           [ "$ANDROID_VER" = "15" ] && python3 scripts/patches/invoke_custom_a15.py --dir "$FW_DIR"
+          [ "$SIG_MODE" = "apk_protection_remove" ] && python3 scripts/patches/signature_bypass.py --target framework --dir "$FW_DIR" --api "$API_LEVEL" --mode apk_protection_remove
           python3 scripts/patches/nfr_patcher.py --target framework --dir "$FW_DIR" --api "$API_LEVEL"
           OUT_FW=$(recompile_jar "$IN_FW")
           [ "$OUT_FW" != "$WORK_DIR/framework_patched.jar" ] && mv -f "$OUT_FW" "$WORK_DIR/framework_patched.jar"
@@ -291,11 +346,12 @@ jobs:
             --jar "$WORK_DIR/framework_patched.jar" \
             --dex "$NFR_FILES_DIR/classesNative.dex"
 
-          # 3. Apply NFR patches to services.jar (on top of services_patched.jar if produced above)
+          # 3. Apply NFR patches (+ apk_protection_remove if selected) to services.jar
           IN_SV="$WORK_DIR/services_patched.jar"
           [ ! -f "$IN_SV" ] && IN_SV="$WORK_DIR/services.jar"
           SV_DIR=$(decompile_jar "$IN_SV")
           [ "$ANDROID_VER" = "15" ] && python3 scripts/patches/invoke_custom_a15.py --dir "$SV_DIR"
+          [ "$SIG_MODE" = "apk_protection_remove" ] && python3 scripts/patches/signature_bypass.py --target services --dir "$SV_DIR" --api "$API_LEVEL" --mode apk_protection_remove
           NFR_SV_ARGS=(--target services --dir "$SV_DIR")
           [ "$OPT_SECURE" = "true" ] && NFR_SV_ARGS+=(--disable-secure-flag)
           python3 scripts/patches/nfr_patcher.py "${NFR_SV_ARGS[@]}"
@@ -303,7 +359,51 @@ jobs:
           [ "$OUT_SV" != "$WORK_DIR/services_patched.jar" ] && mv -f "$OUT_SV" "$WORK_DIR/services_patched.jar"
           rm -rf "$SV_DIR"
 
-          # 4. Generate build manifest & package outputs
+          # 3b. Optional apk_protection_remove on miui-services.jar
+          if [ "$SIG_MODE" = "apk_protection_remove" ] && [ -f "$WORK_DIR/miui-services.jar" ]; then
+            IN_MS="$WORK_DIR/miui-services_patched.jar"
+            [ ! -f "$IN_MS" ] && IN_MS="$WORK_DIR/miui-services.jar"
+            MS_DIR=$(decompile_jar "$IN_MS")
+            [ "$ANDROID_VER" = "15" ] && python3 scripts/patches/invoke_custom_a15.py --dir "$MS_DIR"
+            python3 scripts/patches/signature_bypass.py --target miui-services --dir "$MS_DIR" --api "$API_LEVEL" --mode apk_protection_remove
+            OUT_MS=$(recompile_jar "$IN_MS")
+            [ "$OUT_MS" != "$WORK_DIR/miui-services_patched.jar" ] && mv -f "$OUT_MS" "$WORK_DIR/miui-services_patched.jar"
+            rm -rf "$MS_DIR"
+          fi
+
+          # 4. Optional Section 6: Patch Settings.apk (native x86_64 apktool -s + AXML remap + classesSettings.dex)
+          if [ -f "$WORK_DIR/Settings.apk" ]; then
+            python3 scripts/patches/nfr_patcher.py --target settings \
+              --apk "$WORK_DIR/Settings.apk" \
+              --out "$WORK_DIR/Settings_patched.apk" \
+              --settings-xml "$NFR_FILES_DIR/nativeforgerom_settings.xml" \
+              --dex "$NFR_FILES_DIR/classesSettings.dex" \
+              --apktool "$TOOLS_DIR/apktool.jar"
+            FEATURES_CSV="${FEATURES_CSV},nfr_settings_apk"
+          fi
+
+          # 5. Optional Section 8.2/8.3: Patch SELinux CIL & file metadata text configs
+          SEP_ARGS=(--target sepolicy-text --fallback-type)
+          mkdir -p "$WORK_DIR/nfr_config_out"
+          SEP_ANY=0
+          if [ -f "$WORK_DIR/nfr_config_in/system_ext_sepolicy.cil" ]; then
+            SEP_ARGS+=(--cil-in "$WORK_DIR/nfr_config_in/system_ext_sepolicy.cil" --cil-out "$WORK_DIR/nfr_config_out/system_ext_sepolicy.cil")
+            SEP_ANY=1
+          fi
+          if [ -f "$WORK_DIR/nfr_config_in/system_ext_file_contexts" ]; then
+            SEP_ARGS+=(--fc-in "$WORK_DIR/nfr_config_in/system_ext_file_contexts" --fc-out "$WORK_DIR/nfr_config_out/system_ext_file_contexts")
+            SEP_ANY=1
+          fi
+          if [ -f "$WORK_DIR/nfr_config_in/system_ext_fs_config" ]; then
+            SEP_ARGS+=(--fs-in "$WORK_DIR/nfr_config_in/system_ext_fs_config" --fs-out "$WORK_DIR/nfr_config_out/system_ext_fs_config")
+            SEP_ANY=1
+          fi
+          if [ "$SEP_ANY" -eq 1 ]; then
+            python3 scripts/patches/nfr_patcher.py "${SEP_ARGS[@]}"
+            FEATURES_CSV="${FEATURES_CSV},nfr_sepolicy_text"
+          fi
+
+          # 6. Generate build manifest & package outputs (Sections 7 & 9)
           generate_manifest "$DEVICE_CODENAME" "$ROM_VERSION" "$ANDROID_VER" "$API_LEVEL" "$FEATURES_CSV" "$WORKFLOW_RUN_ID" "$WORKFLOW_URL"
           if [ "$OUTPUT_MODE" = "inside_rom" ] || [ "$OUTPUT_MODE" = "both" ]; then
             export_nfr_inside_rom
@@ -328,6 +428,7 @@ jobs:
             work/NativeForgeRom-*.zip
             work/*_patched.jar
             work/*_patched.apk
+            work/nfr_config_out/*
             work/build-manifest.json
             work/repo_patches.log
           retention-days: 14
@@ -348,12 +449,14 @@ jobs:
             - **ROM Region:** `${{ inputs.rom_region }}`
             - **Device:** `${{ inputs.device_codename }}`
             - **ROM Version:** `${{ inputs.rom_version }}`
+            - **Signature Mode:** `${{ inputs.signature_mode }}`
             - **Output Mode:** `${{ inputs.output_mode }}`
             - **Features:** `${{ env.FEATURES_CSV }}`
             - **Workflow:** https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
-            > **Attribution:**
+            > **Attribution & Notes:**
             > - NativeForgeRom — developed by **Ahmad Wael**: https://github.com/ahmadwael/NativeForgeRom
             > - Based on FrameworkForgePatcher — created by **Jefino9488**: https://github.com/Jefino9488/FrameworkForgePatcher
             > - Fallback assets mirror: https://github.com/${{ github.repository }}/releases/tag/NFR
-            > - Note: Inside-ROM `Settings.apk` patching & `sepolicy_patch.sh` require ARM64 Android (`warsc`/`magiskpolicy`); use the included `NFR-Manager.apk` (root) or Root Module ZIP.
+            > - **Section 6 (`Settings.apk`):** Patched natively on Linux x86_64 (`apktool -s` + AXML `showRightArrow` remap + selective repack + `classesSettings.dex`). When deploying Inside-ROM, delete `system_ext/priv-app/Settings/oat/`.
+            > - **Section 8.1 (`precompiled_sepolicy`):** Requires ARM64 Android `magiskpolicy` (cannot run on x86_64 runner); see `FINALIZE_ROM.txt` inside the Inside-ROM ZIP for the exact command (or remove stale `odm/etc/selinux/precompiled_sepolicy*` so `init` recompiles from `*.cil`).

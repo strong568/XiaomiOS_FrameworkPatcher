@@ -148,35 +148,36 @@ def _force_invoke_last_arg_const(
     return changed
 
 
-def patch_framework(decompile_dir: Path, api: int) -> int:
+def patch_framework(decompile_dir: Path, api: int, mode: str = "corepatch") -> int:
     total = 0
-    print(f"[INFO] [SignatureBypass] Patching framework.jar (API {api})...")
+    print(f"[INFO] [SignatureBypass] Patching framework.jar (API {api}, mode={mode})...")
 
-    # 1. ApkSignatureVerifier (register-agnostic last-arg forcing on verifyFull Z)
-    f = find_smali_file(decompile_dir, "android/util/apk/ApkSignatureVerifier.smali")
-    if f:
-        total += force_method_return_const(f, "getMinimumSignatureSchemeVersionForTargetSdk", 0)
-        for verify_fn in (
-            "ApkSignatureVerifier;->verifyV1Signature",
-            "ApkSignatureVerifier;->verifyV2Signature",
-            "ApkSignatureVerifier;->verifyV3Signature",
-            "ApkSignatureVerifier;->verifyV3AndBelowSignatures",
-        ):
-            total += _force_invoke_last_arg_const(f, verify_fn, "Z)", 0)
-    else:
-        print("[WARN] ApkSignatureVerifier.smali not found")
-
-    # 2. V2 / V3 / SigningBlock digest checks (register-agnostic!)
-    for rel in (
-        "android/util/apk/ApkSignatureSchemeV2Verifier.smali",
-        "android/util/apk/ApkSignatureSchemeV3Verifier.smali",
-        "android/util/apk/ApkSigningBlockUtils.smali",
-    ):
-        f = find_smali_file(decompile_dir, rel)
+    if mode == "corepatch":
+        # 1. ApkSignatureVerifier (register-agnostic last-arg forcing on verifyFull Z)
+        f = find_smali_file(decompile_dir, "android/util/apk/ApkSignatureVerifier.smali")
         if f:
-            total += force_move_result_after_invoke(f, "Ljava/security/MessageDigest;->isEqual([B[B)Z", 1)
+            total += force_method_return_const(f, "getMinimumSignatureSchemeVersionForTargetSdk", 0)
+            for verify_fn in (
+                "ApkSignatureVerifier;->verifyV1Signature",
+                "ApkSignatureVerifier;->verifyV2Signature",
+                "ApkSignatureVerifier;->verifyV3Signature",
+                "ApkSignatureVerifier;->verifyV3AndBelowSignatures",
+            ):
+                total += _force_invoke_last_arg_const(f, verify_fn, "Z)", 0)
+        else:
+            print("[WARN] ApkSignatureVerifier.smali not found")
 
-    # 3. StrictJarVerifier & StrictJarFile
+        # 2. V2 / V3 / SigningBlock digest checks (register-agnostic!)
+        for rel in (
+            "android/util/apk/ApkSignatureSchemeV2Verifier.smali",
+            "android/util/apk/ApkSignatureSchemeV3Verifier.smali",
+            "android/util/apk/ApkSigningBlockUtils.smali",
+        ):
+            f = find_smali_file(decompile_dir, rel)
+            if f:
+                total += force_move_result_after_invoke(f, "Ljava/security/MessageDigest;->isEqual([B[B)Z", 1)
+
+    # 3. StrictJarVerifier & StrictJarFile (required for both corepatch & apk_protection_remove)
     f = find_smali_file(decompile_dir, "android/util/jar/StrictJarVerifier.smali")
     if f:
         total += force_method_return_const(f, "verifyMessageDigest", 1)
@@ -196,24 +197,26 @@ def patch_framework(decompile_dir: Path, api: int) -> int:
             total += force_method_return_const(f, "checkCapabilityRecover", 1)
             total += force_method_return_const(f, "hasAncestorOrSelf", 1)
 
-    # 5. PackageParser & ParsingPackageUtils (register-agnostic unsafeGetCertsWithoutVerification last arg I)
+    # 5. PackageParser & ParsingPackageUtils
     f = find_smali_file(decompile_dir, "android/content/pm/PackageParser.smali")
     if f:
-        total += _force_invoke_last_arg_const(
-            f,
-            "ApkSignatureVerifier;->unsafeGetCertsWithoutVerification(",
-            "I)",
-            1,
-        )
+        if mode == "corepatch":
+            total += _force_invoke_last_arg_const(
+                f,
+                "ApkSignatureVerifier;->unsafeGetCertsWithoutVerification(",
+                "I)",
+                1,
+            )
         total += _patch_shared_user_guard(f, "<manifest> specifies bad sharedUserId name", 1)
 
-    f = find_smali_file(decompile_dir, "android/content/pm/PackageParser$PackageParserException.smali")
-    if f:
-        total += insert_line_before_all(
-            f,
-            "iput p1, p0, Landroid/content/pm/PackageParser$PackageParserException;->error:I",
-            "const/4 p1, 0x0",
-        )
+    if mode == "corepatch":
+        f = find_smali_file(decompile_dir, "android/content/pm/PackageParser$PackageParserException.smali")
+        if f:
+            total += insert_line_before_all(
+                f,
+                "iput p1, p0, Landroid/content/pm/PackageParser$PackageParserException;->error:I",
+                "const/4 p1, 0x0",
+            )
 
     for rel in (
         "com/android/internal/pm/pkg/parsing/ParsingPackageUtils.smali",
@@ -224,7 +227,7 @@ def patch_framework(decompile_dir: Path, api: int) -> int:
             total += _patch_shared_user_guard(f, "<manifest> specifies bad sharedUserId name", 0)
 
     # 6. Android 13 (API <= 33): allow hidden API whitelist check (from PenguinOS COREPATCH a13)
-    if api <= 33:
+    if mode == "corepatch" and api <= 33:
         for f in find_smali_files_containing(decompile_dir, " isPackageWhitelistedForHiddenApis("):
             total += force_method_return_const(f, "isPackageWhitelistedForHiddenApis", 1)
 
@@ -232,36 +235,37 @@ def patch_framework(decompile_dir: Path, api: int) -> int:
     return total
 
 
-def patch_services(decompile_dir: Path, api: int) -> int:
+def patch_services(decompile_dir: Path, api: int, mode: str = "corepatch") -> int:
     total = 0
-    print(f"[INFO] [SignatureBypass] Patching services.jar (API {api})...")
+    print(f"[INFO] [SignatureBypass] Patching services.jar (API {api}, mode={mode})...")
 
-    # 1. PackageManagerServiceUtils + checkDowngrade across all com/android/server/pm/ classes
-    pm_patched: set[Path] = set()
-    f = find_smali_file(decompile_dir, "com/android/server/pm/PackageManagerServiceUtils.smali")
-    if f:
-        total += force_method_return_void(f, "checkDowngrade")
-        total += force_method_return_const(f, "verifySignatures", 0)
-        total += force_method_return_const(f, "matchSignaturesCompat", 1)
-        pm_patched.add(f.resolve())
-    else:
-        print("[WARN] PackageManagerServiceUtils.smali not found")
+    if mode == "corepatch":
+        # 1. PackageManagerServiceUtils + checkDowngrade across all com/android/server/pm/ classes
+        pm_patched: set[Path] = set()
+        f = find_smali_file(decompile_dir, "com/android/server/pm/PackageManagerServiceUtils.smali")
+        if f:
+            total += force_method_return_void(f, "checkDowngrade")
+            total += force_method_return_const(f, "verifySignatures", 0)
+            total += force_method_return_const(f, "matchSignaturesCompat", 1)
+            pm_patched.add(f.resolve())
+        else:
+            print("[WARN] PackageManagerServiceUtils.smali not found")
 
-    for hit in find_smali_files_containing(decompile_dir, " checkDowngrade("):
-        norm = str(hit).replace("\\", "/")
-        if "/com/android/server/pm/" in norm and hit.resolve() not in pm_patched:
-            total += force_method_return_void(hit, "checkDowngrade")
-            pm_patched.add(hit.resolve())
+        for hit in find_smali_files_containing(decompile_dir, " checkDowngrade("):
+            norm = str(hit).replace("\\", "/")
+            if "/com/android/server/pm/" in norm and hit.resolve() not in pm_patched:
+                total += force_method_return_void(hit, "checkDowngrade")
+                pm_patched.add(hit.resolve())
 
-    # 2. KeySetManagerService.shouldCheckUpgradeKeySetLocked
-    f = find_smali_file(decompile_dir, "com/android/server/pm/KeySetManagerService.smali")
-    if not f:
-        hits = find_smali_files_containing(decompile_dir, "shouldCheckUpgradeKeySetLocked(")
-        f = hits[0] if hits else None
-    if f:
-        total += force_method_return_const(f, "shouldCheckUpgradeKeySetLocked", 0)
+        # 2. KeySetManagerService.shouldCheckUpgradeKeySetLocked
+        f = find_smali_file(decompile_dir, "com/android/server/pm/KeySetManagerService.smali")
+        if not f:
+            hits = find_smali_files_containing(decompile_dir, "shouldCheckUpgradeKeySetLocked(")
+            f = hits[0] if hits else None
+        if f:
+            total += force_method_return_const(f, "shouldCheckUpgradeKeySetLocked", 0)
 
-    # 3. ReconcilePackageUtils.<clinit> (Android 13-17)
+    # 3. ReconcilePackageUtils.<clinit> (Android 13-17) — allows modified system/sharedUid apps inside ROM
     f = find_smali_file(decompile_dir, "com/android/server/pm/ReconcilePackageUtils.smali")
     if f:
         total += _patch_reconcile_clinit(f)
@@ -275,7 +279,7 @@ def patch_services(decompile_dir: Path, api: int) -> int:
         total += _patch_shared_user_guard(iph, "->isLeavingSharedUser()Z", 1)
 
     # 5. Android 13 (API <= 33): bypass AndroidPackage.isPersistent() check in pm/ (register-agnostic)
-    if api <= 33:
+    if mode == "corepatch" and api <= 33:
         for hit in find_smali_files_containing(decompile_dir, "AndroidPackage;->isPersistent()Z"):
             norm = str(hit).replace("\\", "/")
             if "/com/android/server/pm/" in norm:
@@ -285,11 +289,16 @@ def patch_services(decompile_dir: Path, api: int) -> int:
     return total
 
 
-def patch_miui_services(decompile_dir: Path, api: int) -> int:
+def patch_miui_services(decompile_dir: Path, api: int, mode: str = "corepatch") -> int:
     total = 0
-    print(f"[INFO] [SignatureBypass] Patching miui-services.jar (API {api})...")
+    print(f"[INFO] [SignatureBypass] Patching miui-services.jar (API {api}, mode={mode})...")
 
-    for method in ("verifyIsolationViolation", "canBeUpdate", "checkSystemSelfProtection"):
+    methods = (
+        ("verifyIsolationViolation", "canBeUpdate", "checkSystemSelfProtection")
+        if mode == "corepatch"
+        else ("checkSystemSelfProtection",)
+    )
+    for method in methods:
         for f in find_smali_files_containing(decompile_dir, f" {method}("):
             total += force_method_return_void(f, method)
 
@@ -302,6 +311,7 @@ def main() -> int:
     parser.add_argument("--target", required=True, choices=["framework", "services", "miui-services"])
     parser.add_argument("--dir", required=True, type=Path)
     parser.add_argument("--api", type=int, default=35)
+    parser.add_argument("--mode", choices=["corepatch", "apk_protection_remove"], default="corepatch")
     args = parser.parse_args()
 
     if not args.dir.is_dir():
@@ -309,11 +319,11 @@ def main() -> int:
         return 1
 
     if args.target == "framework":
-        patch_framework(args.dir, args.api)
+        patch_framework(args.dir, args.api, mode=args.mode)
     elif args.target == "services":
-        patch_services(args.dir, args.api)
+        patch_services(args.dir, args.api, mode=args.mode)
     elif args.target == "miui-services":
-        patch_miui_services(args.dir, args.api)
+        patch_miui_services(args.dir, args.api, mode=args.mode)
     return 0
 
 
