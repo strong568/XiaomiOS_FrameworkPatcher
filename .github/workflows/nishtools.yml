@@ -1,0 +1,427 @@
+name: NishTools Rootless Patcher — HyperOS A13–A17
+
+# Dedicated workflow running ALL features from:
+#   https://github.com/strong568/NishTools/tree/HyperOS_a13_14_15_16_17
+# (PifManager.apk, libpif_propvirt.so, resetprop, fw_classes.dex, srv_classes.dex,
+#  HMA-OSS, Soft Reboot, init/SELinux CIL patcher, ROM ZIP & KSU/Magisk/APatch module ZIP)
+#
+# NOTE: Do NOT flash NishTools together with Kaorios Toolbox on the same framework.jar / services.jar
+# (both hook KeyStore, Build, SystemProperties, and PackageManager).
+
+on:
+  workflow_dispatch:
+    inputs:
+      device_codename:
+        description: 'Tên mã máy (vd: houji, nuwa, xuanyuan)'
+        required: true
+        default: 'ROM'
+        type: string
+      module_device:
+        description: 'Giá trị --device cho KSU/Magisk module (để trống = dùng device_codename)'
+        required: false
+        default: ''
+        type: string
+      rom_version:
+        description: 'Phiên bản ROM / Firmware (tùy chọn, vd: OS2.0.100, OS3.0.1)'
+        required: false
+        default: ''
+        type: string
+      api_level:
+        description: 'Android API Level (A13=33, A14=34, A15=35, A16=36, A17=37)'
+        required: true
+        default: '36'
+        type: choice
+        options:
+          - '33'
+          - '34'
+          - '35'
+          - '36'
+          - '37'
+      upload_release_tag:
+        description: 'Tag Release trong repo này chứa framework.jar & services.jar (cách 1, bỏ trống nếu dùng URL bên dưới)'
+        required: false
+        default: ''
+        type: string
+      framework_url:
+        description: 'Link trực tiếp/GDrive tới stock framework.jar (cách 2)'
+        required: false
+        default: ''
+        type: string
+      services_url:
+        description: 'Link trực tiếp/GDrive tới stock services.jar (cách 2)'
+        required: false
+        default: ''
+        type: string
+      plat_sepolicy_cil_url:
+        description: 'Link trực tiếp/GDrive tới /system/etc/selinux/plat_sepolicy.cil (tùy chọn, cần cho ROM không root)'
+        required: false
+        default: ''
+        type: string
+      plat_file_contexts_url:
+        description: 'Link trực tiếp/GDrive tới /system/etc/selinux/plat_file_contexts (tùy chọn, đi kèm plat_sepolicy.cil)'
+        required: false
+        default: ''
+        type: string
+      nishtools_ref:
+        description: 'Branch / tag / commit nguồn của strong568/NishTools'
+        required: true
+        default: 'HyperOS_a13_14_15_16_17'
+        type: string
+      patcher_script:
+        description: 'Script vá JAR trong NishTools (patch_jars.py là bản mới nhất hỗ trợ invoke-virtual/direct)'
+        required: true
+        default: 'patch_jars.py'
+        type: choice
+        options:
+          - 'patch_jars.py'
+          - 'patch_jars(hyperos_a13_14_15_16_17).py'
+          - 'patch_jars(hyperos_a14_15_16_17).py'
+          - 'patch_jars(hyperos_a15_16_17).py'
+          - 'patch_jars(hyperos_a15).py'
+          - 'patch_jars(hyperos_a13+).py'
+      strip_adb_override:
+        description: 'Bỏ apply_usbdebug / stop adbd trong pif_init_props để tránh mất ADB khi boot (khuyên BẬT)'
+        required: false
+        default: true
+        type: boolean
+      strip_watch_daemon:
+        description: 'Tắt daemon chạy nền pif_init_watch (inotifyd) nếu muốn gọn nhẹ hơn (mặc định TẮT để giữ đủ tính năng)'
+        required: false
+        default: false
+        type: boolean
+      build_ksu_module:
+        description: 'Đóng thêm ZIP module cho KSU / Magisk / APatch / FolkPatch'
+        required: false
+        default: true
+        type: boolean
+      publish_release:
+        description: 'Đăng thêm toàn bộ file kết quả + prebuilts lên GitHub Releases'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  patch-nishtools:
+    name: Patch ROM JARs, SELinux & Module (NishTools)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout NishTools fork
+        uses: actions/checkout@v4
+        with:
+          repository: strong568/NishTools
+          ref: ${{ inputs.nishtools_ref }}
+          path: nishtools
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install download dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq curl unzip
+          pip3 install --break-system-packages gdown || pip3 install gdown
+
+      - name: Cache smali/baksmali tools
+        uses: actions/cache@v4
+        with:
+          path: nishtools/.tools_cache
+          key: nishtools-smali-${{ hashFiles('nishtools/scripts/smali_deps.json') }}
+
+      - name: Verify patcher script, prebuilts & apply safe HyperOS guards
+        env:
+          PATCHER_SCRIPT: ${{ inputs.patcher_script }}
+          STRIP_ADB: ${{ inputs.strip_adb_override }}
+          STRIP_WATCH: ${{ inputs.strip_watch_daemon }}
+        run: |
+          set -euo pipefail
+          SRC_SCRIPT="nishtools/scripts/${PATCHER_SCRIPT}"
+          if [[ ! -f "$SRC_SCRIPT" ]]; then
+            echo "::error::Không tìm thấy script: $SRC_SCRIPT"
+            exit 1
+          fi
+          if [[ "$PATCHER_SCRIPT" != "patch_jars.py" ]]; then
+            echo "→ Dùng script vá thay thế: $PATCHER_SCRIPT (copy đè nishtools/scripts/patch_jars.py)"
+            cp -f "$SRC_SCRIPT" "nishtools/scripts/patch_jars.py"
+          fi
+
+          # Verify all NishTools prebuilt resources exist
+          for f in \
+            nishtools/prebuilt/dex/fw_classes.dex \
+            nishtools/prebuilt/dex/srv_classes.dex \
+            nishtools/prebuilt/system/bin/resetprop \
+            nishtools/prebuilt/system/bin/pif_init_props.sh \
+            nishtools/prebuilt/system/etc/init/pif_init_props.rc \
+            nishtools/prebuilt/system/lib64/libpif_propvirt.so \
+            nishtools/prebuilt/system/priv-app/PifManager/PifManager.apk; do
+            if [[ ! -s "$f" ]]; then
+              echo "::error::Thiếu tài nguyên NishTools: $f"
+              exit 1
+            fi
+            echo "✓ Prebuilt OK: $f ($(stat -c %s "$f") bytes)"
+          done
+
+          python3 - "$STRIP_ADB" "$STRIP_WATCH" <<'PY'
+          import pathlib, re, sys
+
+          strip_adb = sys.argv[1].lower() == "true"
+          strip_watch = sys.argv[2].lower() == "true"
+          rc_path = pathlib.Path("nishtools/prebuilt/system/etc/init/pif_init_props.rc")
+          sh_path = pathlib.Path("nishtools/prebuilt/system/bin/pif_init_props.sh")
+
+          if strip_adb and sh_path.is_file():
+              sh = sh_path.read_text(encoding="utf-8", errors="ignore").replace("\r\n", "\n")
+              new_sh, count = re.subn(
+                  r"apply_usbdebug\(\)\s*\{.*?\n\}",
+                  "apply_usbdebug() {\n    # Disabled by strip_adb_override to preserve ADB/USB config.\n    return 0\n}",
+                  sh,
+                  count=1,
+                  flags=re.S,
+              )
+              if count == 0:
+                  print("::warning::Không tìm thấy hàm apply_usbdebug() trong pif_init_props.sh")
+              else:
+                  sh_path.write_text(new_sh, encoding="utf-8")
+                  print("✓ Đã vô hiệu hóa apply_usbdebug() trong pif_init_props.sh")
+
+          if rc_path.is_file():
+              rc = rc_path.read_text(encoding="utf-8", errors="ignore").replace("\r\n", "\n")
+              if strip_adb:
+                  rc = re.sub(r"\non boot\n(?:[ \t]+.*\n)*", "\n", rc)
+                  rc = re.sub(r"\non property:persist\.sys\.nischaydebug=[01]\n(?:[ \t]+.*\n)*", "\n", rc)
+                  print("✓ Đã gỡ trigger stop adbd / pif_init_usb khỏi pif_init_props.rc")
+              if strip_watch:
+                  rc = re.sub(r"^[ \t]*start pif_init_watch\n", "", rc, flags=re.M)
+                  print("✓ Đã gỡ start pif_init_watch khỏi pif_init_props.rc")
+              rc = re.sub(r"\n{3,}", "\n\n", rc).strip() + "\n"
+              rc_path.write_text(rc, encoding="utf-8")
+          PY
+
+      - name: Resolve & verify input files (Release tag or Direct/GDrive URL)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.upload_release_tag }}
+          FW_URL: ${{ inputs.framework_url }}
+          SRV_URL: ${{ inputs.services_url }}
+          CIL_URL: ${{ inputs.plat_sepolicy_cil_url }}
+          FC_URL: ${{ inputs.plat_file_contexts_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p work_in work_out
+
+          download_file() {
+            local url="$1"
+            local out="$2"
+            local min_sz="${3:-100}"
+            if [[ "$url" == *"drive.google.com"* ]]; then
+              local fid
+              fid=$(printf '%s' "$url" | sed -n 's|.*/d/\([^/?]*\).*|\1|p')
+              if [[ -n "$fid" ]]; then
+                gdown -O "$out" "$fid"
+              else
+                gdown -O "$out" "$url"
+              fi
+            else
+              curl -fsSL -A "Mozilla/5.0" -L "$url" -o "$out"
+            fi
+            local sz
+            sz=$(stat -c %s "$out")
+            echo "✓ Downloaded $out (${sz} bytes)"
+            if [[ "$sz" -lt "$min_sz" ]]; then
+              echo "::error::$out quá nhỏ (${sz} bytes), kiểm tra lại link tải."
+              exit 1
+            fi
+          }
+
+          if [[ -n "$INPUT_TAG" ]]; then
+            echo "→ Tải input từ GitHub Release tag: $INPUT_TAG"
+            gh release download "$INPUT_TAG" --repo "${{ github.repository }}" --dir work_in
+            [[ ! -f work_in/framework.jar ]] && find work_in -maxdepth 1 -iname '*framework*.jar' -exec mv -v {} work_in/framework.jar \; -quit || true
+            [[ ! -f work_in/services.jar ]] && find work_in -maxdepth 1 -iname '*services*.jar' -exec mv -v {} work_in/services.jar \; -quit || true
+            [[ ! -f work_in/plat_sepolicy.cil ]] && find work_in -maxdepth 1 -iname '*.cil' -exec mv -v {} work_in/plat_sepolicy.cil \; -quit || true
+            [[ ! -f work_in/plat_file_contexts ]] && find work_in -maxdepth 1 -iname '*file_contexts*' -exec mv -v {} work_in/plat_file_contexts \; -quit || true
+          elif [[ -n "$FW_URL" && -n "$SRV_URL" ]]; then
+            download_file "$FW_URL" work_in/framework.jar 100000
+            download_file "$SRV_URL" work_in/services.jar 100000
+            if [[ -n "$CIL_URL" && -n "$FC_URL" ]]; then
+              download_file "$CIL_URL" work_in/plat_sepolicy.cil 1000
+              download_file "$FC_URL" work_in/plat_file_contexts 100
+            elif [[ -n "$CIL_URL" || -n "$FC_URL" ]]; then
+              echo "::error::Cần cung cấp ĐỦ cả plat_sepolicy_cil_url lẫn plat_file_contexts_url (hoặc để trống cả hai)."
+              exit 1
+            fi
+          else
+            echo "::error::Cần nhập upload_release_tag HOẶC đủ cả framework_url lẫn services_url."
+            exit 1
+          fi
+
+          python3 - <<'PY'
+          import pathlib, sys, zipfile
+          for name in ("framework.jar", "services.jar"):
+              p = pathlib.Path("work_in") / name
+              if not p.is_file() or not zipfile.is_zipfile(p):
+                  sys.exit(f"::error::{name} thiếu hoặc không phải file JAR/ZIP hợp lệ.")
+              with zipfile.ZipFile(p, "r") as z:
+                  if "classes.dex" not in z.namelist():
+                      sys.exit(f"::error::{name} không có classes.dex (ROM bị odex/strip DEX, không thể patch).")
+              print(f"✓ Verified {name}: {p.stat().st_size} bytes")
+          PY
+
+      - name: Patch JARs & package NishTools ROM ZIP
+        id: build
+        env:
+          INPUT_DEV: ${{ inputs.device_codename }}
+          INPUT_VER: ${{ inputs.rom_version }}
+          INPUT_API: ${{ inputs.api_level }}
+        run: |
+          set -euo pipefail
+          SAFE_DEV="$(printf '%s' "${INPUT_DEV:-ROM}" | tr -cd 'A-Za-z0-9._-')"
+          [[ -z "$SAFE_DEV" ]] && SAFE_DEV="ROM"
+          SAFE_VER="$(printf '%s' "${INPUT_VER:-}" | tr -cd 'A-Za-z0-9._-')"
+          LABEL="$SAFE_DEV"
+          [[ -n "$SAFE_VER" ]] && LABEL="${SAFE_DEV}-${SAFE_VER}"
+          API_LVL="$INPUT_API"
+
+          ZIP_NAME="NishTools-${LABEL}-API${API_LVL}.zip"
+          OUT_ZIP="${PWD}/work_out/${ZIP_NAME}"
+
+          EXTRA_SE_ARGS=()
+          if [[ -f work_in/plat_sepolicy.cil && -f work_in/plat_file_contexts ]]; then
+            EXTRA_SE_ARGS=(
+              --cil-in "${PWD}/work_in/plat_sepolicy.cil"
+              --fc-in "${PWD}/work_in/plat_file_contexts"
+            )
+          fi
+
+          (
+            cd nishtools
+            python3 scripts/package_release.py \
+              --framework-in "${PWD}/../work_in/framework.jar" \
+              --services-in "${PWD}/../work_in/services.jar" \
+              "${EXTRA_SE_ARGS[@]}" \
+              --api "$API_LVL" \
+              --zip-out "$OUT_ZIP"
+          )
+
+          echo "zip_path=work_out/${ZIP_NAME}" >> "$GITHUB_OUTPUT"
+          echo "zip_name=${ZIP_NAME}" >> "$GITHUB_OUTPUT"
+          echo "label=${LABEL}" >> "$GITHUB_OUTPUT"
+          echo "device=${SAFE_DEV}" >> "$GITHUB_OUTPUT"
+          echo "api=${API_LVL}" >> "$GITHUB_OUTPUT"
+
+      - name: Build KSU / Magisk / APatch / FolkPatch module ZIP
+        id: module
+        if: ${{ inputs.build_ksu_module == true }}
+        env:
+          INPUT_MOD_DEV: ${{ inputs.module_device }}
+          FALLBACK_DEV: ${{ steps.build.outputs.device }}
+          LABEL: ${{ steps.build.outputs.label }}
+          API_LVL: ${{ steps.build.outputs.api }}
+          IN_ZIP: ${{ steps.build.outputs.zip_path }}
+        run: |
+          set -euo pipefail
+          MOD_DEV="$(printf '%s' "${INPUT_MOD_DEV:-$FALLBACK_DEV}" | tr -cd 'A-Za-z0-9._-')"
+          [[ -z "$MOD_DEV" ]] && MOD_DEV="ROM"
+          MOD_NAME="NishTools-Module-${LABEL}-API${API_LVL}.zip"
+          MOD_ZIP="${PWD}/work_out/${MOD_NAME}"
+          (
+            cd nishtools
+            python3 scripts/package_module.py \
+              --from-zip "${PWD}/../${IN_ZIP}" \
+              --api "$API_LVL" \
+              --device "$MOD_DEV" \
+              --module-out "$MOD_ZIP"
+          )
+          echo "mod_path=work_out/${MOD_NAME}" >> "$GITHUB_OUTPUT"
+          echo "mod_name=${MOD_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Write job summary
+        env:
+          LABEL: ${{ steps.build.outputs.label }}
+          API_LVL: ${{ steps.build.outputs.api }}
+          PATCHER_SCRIPT: ${{ inputs.patcher_script }}
+          STRIP_ADB: ${{ inputs.strip_adb_override }}
+          STRIP_WATCH: ${{ inputs.strip_watch_daemon }}
+          NISH_REF: ${{ inputs.nishtools_ref }}
+          OUT_ZIP: ${{ steps.build.outputs.zip_path }}
+          MOD_ZIP: ${{ steps.module.outputs.mod_path }}
+        run: |
+          {
+            echo "## NishTools Build Summary — ${LABEL} (API ${API_LVL})"
+            echo ""
+            echo "- **Source:** \`strong568/NishTools@${NISH_REF}\`"
+            echo "- **Patcher script:** \`${PATCHER_SCRIPT}\`"
+            echo "- **Strip ADB override (\`stop adbd\`):** \`${STRIP_ADB}\`"
+            echo "- **Strip watch daemon (\`inotifyd\`):** \`${STRIP_WATCH}\`"
+            echo "- **SELinux patched:** $(test -f work_in/plat_sepolicy.cil && echo 'yes (`plat_sepolicy.cil` + `plat_file_contexts` + `plat_sepolicy_and_mapping.sha256`)' || echo 'no')"
+            echo "- **Included features:** PIF + Keybox Attestation (\`fw_classes.dex\`), \`HMA-OSS\` + Soft Reboot (\`srv_classes.dex\`), \`PifManager.apk\`, \`libpif_propvirt.so\`, \`resetprop\`, \`pif_init_props.sh/.rc\`"
+            echo ""
+            echo "### SHA-256"
+            sha256sum "$OUT_ZIP" | sed 's/^/- /'
+            if [[ -n "$MOD_ZIP" && -f "$MOD_ZIP" ]]; then
+              sha256sum "$MOD_ZIP" | sed 's/^/- /'
+            fi
+            echo ""
+            echo "### Lưu ý khi đóng gói vào \`/system\` (ROM không root)"
+            echo "- \`/system/bin/resetprop\` và \`/system/bin/pif_init_props.sh\`: \`0755\`, \`0:0\`, label \`u:object_r:pif_resetprop_exec:s0\`"
+            echo "- \`/system/etc/init/pif_init_props.rc\`: \`0644\`, \`0:0\`"
+            echo "- \`/system/lib64/libpif_propvirt.so\`: \`0644\`, \`0:0\`, label \`u:object_r:system_lib_file:s0\`"
+            echo "- Xóa file pre-opt cũ (\`boot-framework.*\`, \`services.odex/vdex/art\`) trước khi boot."
+            echo "- **Không** dùng chung với Kaorios Toolbox trên cùng \`framework.jar\` / \`services.jar\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload NishTools ROM ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.build.outputs.zip_name }}
+          path: ${{ steps.build.outputs.zip_path }}
+          retention-days: 30
+
+      - name: Upload NishTools Module ZIP artifact
+        if: ${{ inputs.build_ksu_module == true }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.module.outputs.mod_name }}
+          path: ${{ steps.module.outputs.mod_path }}
+          retention-days: 30
+
+      - name: Publish GitHub Release with ZIPs & standalone prebuilts
+        if: ${{ inputs.publish_release == true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUT_ZIP: ${{ steps.build.outputs.zip_path }}
+          MOD_ZIP: ${{ steps.module.outputs.mod_path }}
+          MOD_NAME: ${{ steps.module.outputs.mod_name }}
+          LABEL: ${{ steps.build.outputs.label }}
+          API_LVL: ${{ steps.build.outputs.api }}
+        run: |
+          set -euo pipefail
+          TAG="nishtools-${LABEL}-${{ github.run_number }}"
+          ASSETS=(
+            "$OUT_ZIP"
+            "nishtools/prebuilt/system/priv-app/PifManager/PifManager.apk"
+            "nishtools/prebuilt/system/lib64/libpif_propvirt.so"
+            "nishtools/prebuilt/system/bin/resetprop"
+          )
+          NOTES="Automated NishTools build from \`strong568/NishTools@${{ inputs.nishtools_ref }}\` (\`${{ inputs.patcher_script }}\`, strip_adb_override=${{ inputs.strip_adb_override }}, strip_watch_daemon=${{ inputs.strip_watch_daemon }})."
+          if [[ -n "$MOD_ZIP" && -f "$MOD_ZIP" ]]; then
+            ASSETS+=("$MOD_ZIP")
+            NOTES+=$'\n\n'"- **Flashable Module (KSU / Magisk / APatch / FolkPatch):** \`${MOD_NAME}\`"
+          fi
+          gh release create "$TAG" \
+            "${ASSETS[@]}" \
+            --repo "${{ github.repository }}" \
+            --title "NishTools (${LABEL} API ${API_LVL} #${{ github.run_number }})" \
+            --notes "$NOTES"
