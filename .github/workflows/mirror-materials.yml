@@ -40,7 +40,21 @@ jobs:
           download_and_verify "$KAORIOS_2062_LIB64_NAME" "$KAORIOS_2062_LIB64_URL" "$KAORIOS_2062_LIB64_SHA256"
           download_and_verify "$KAORIOS_2062_LIB32_NAME" "$KAORIOS_2062_LIB32_URL" "$KAORIOS_2062_LIB32_SHA256"
           download_and_verify "$MAGISK_APK_NAME"         "$MAGISK_APK_URL"         "$MAGISK_APK_SHA256"
-          download_and_verify "$LUNARIS_DOLBY_ZIP_NAME"  "$LUNARIS_DOLBY_DEFAULT_URL" "$LUNARIS_DOLBY_ZIP_SHA256"
+
+          log "Downloading raw ${LUNARIS_DOLBY_ZIP_NAME} source from Google Drive..."
+          _k2062_download_one "LunarisDolby_ProjectZK_src.zip" "$LUNARIS_DOLBY_DEFAULT_URL" "$LUNARIS_DOLBY_ZIP_SHA256" "$RUNNER_TEMP/LunarisDolby_ProjectZK_src.zip"
+          log "Packaging standalone flashable module ${LUNARIS_DOLBY_ZIP_NAME} with Dolby HAL check..."
+          python3 scripts/core/build_lunaris_dolby_module.py \
+            --src-zip "$RUNNER_TEMP/LunarisDolby_ProjectZK_src.zip" \
+            --out "$OUT_DIR/$LUNARIS_DOLBY_ZIP_NAME"
+          unzip -p "$OUT_DIR/$LUNARIS_DOLBY_ZIP_NAME" customize.sh > "$RUNNER_TEMP/dolby_customize.sh"
+          sh -n "$RUNNER_TEMP/dolby_customize.sh"
+          grep -q "check_dolby_hal_compat" "$RUNNER_TEMP/dolby_customize.sh"
+          got_dolby_mod_sha=$(sha256sum "$OUT_DIR/$LUNARIS_DOLBY_ZIP_NAME" | awk '{print $1}')
+          log "✓ Built & verified ${LUNARIS_DOLBY_ZIP_NAME} module (${got_dolby_mod_sha:0:12}...)"
+          if [ "$got_dolby_mod_sha" != "$LUNARIS_DOLBY_FALLBACK_SHA256" ]; then
+            log "::warning::Module ZIP SHA-256 changed (pinned=${LUNARIS_DOLBY_FALLBACK_SHA256}, actual=${got_dolby_mod_sha}). Update LUNARIS_DOLBY_FALLBACK_SHA256 in scripts/core/lunaris_dolby.sh if customize.sh changed."
+          fi
 
           ls -lh "$OUT_DIR"
           sha256sum "$OUT_DIR"/*
@@ -65,6 +79,19 @@ jobs:
             "$OUT_DIR/libkaoripif-armeabi-v7a.so" \
             "$OUT_DIR/Magisk-v31.1.apk" \
             "$OUT_DIR/LunarisDolby_ProjectZK.zip"
+
+          gh release edit materials -R "${{ github.repository }}" --notes "$(cat <<'EOF'
+          Pinned backup assets for **XiaomiOS_FrameworkPatcher**.
+
+          ### LunarisDolby_ProjectZK.zip (Standalone Flashable Module — Android 13+ / API 33+)
+          - Flashable directly via Magisk / KernelSU / KernelSU-Next / SukiSU-Ultra / APatch.
+          - Includes automatic **non-blocking Dolby HAL check** in `customize.sh` (verifies UUID `9d4921da-8225-4f29-aefa-39537a04bcaa`, `library="..."` `.so` in `soundfx/`, and warns about stock Dolby/DAX app conflicts).
+          - Pre-check via `adb shell`:
+            ```sh
+            grep -rn "9d4921da-8225-4f29-aefa-39537a04bcaa" /vendor/etc/ /odm/etc/ 2>/dev/null
+            ```
+          EOF
+          )"
 
           echo "=== Updated materials release assets ==="
           gh release view materials -R "${{ github.repository }}" --json assets \

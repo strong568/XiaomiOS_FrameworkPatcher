@@ -1612,31 +1612,69 @@ class TestXiaomiOSPatchers(unittest.TestCase):
                 hiddenapi_xml,
             )
 
-            # 3. Primary URL fails -> falls back to materials mirror with SHA-256 verification
+            # 3. Build standalone module zip via build_lunaris_dolby_module.py and verify determinism + sh -n
+            mod_zip_1 = t / "LunarisDolby_ProjectZK_mod1.zip"
+            mod_zip_2 = t / "LunarisDolby_ProjectZK_mod2.zip"
+            builder = ROOT / "scripts" / "core" / "build_lunaris_dolby_module.py"
+            r_b1 = subprocess.run(
+                [sys.executable, str(builder), "--src-zip", str(fake_zip), "--out", str(mod_zip_1)],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            subprocess.run(
+                [sys.executable, str(builder), "--src-zip", str(fake_zip), "--out", str(mod_zip_2)],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            mod_sha = hashlib.sha256(mod_zip_1.read_bytes()).hexdigest()
+            self.assertEqual(mod_sha, hashlib.sha256(mod_zip_2.read_bytes()).hexdigest(), "Module ZIP must be deterministic")
+            with zipfile.ZipFile(mod_zip_1) as zf:
+                mnames = set(zf.namelist())
+                self.assertIn("META-INF/com/google/android/update-binary", mnames)
+                self.assertIn("META-INF/com/google/android/updater-script", mnames)
+                self.assertIn("module.prop", mnames)
+                self.assertIn("customize.sh", mnames)
+                self.assertIn("system/product/priv-app/LunarisDolby/LunarisDolby.apk", mnames)
+                cust_out = t / "mod_customize.sh"
+                cust_bytes = zf.read("customize.sh")
+                cust_out.write_bytes(cust_bytes)
+                self.assertIn(b"check_dolby_hal_compat", cust_bytes)
+            subprocess.run(["sh", "-n", str(cust_out)], check=True)
+            self.assertIn(mod_sha, r_b1.stdout)
+
+            # 4. Primary URL fails -> falls back to materials module zip (system/product/...) with SHA-256 verification
             fb_tools = t / "fb_tools"
             fb_out = t / "fb_out"
             r_fb = run_ld(
                 f'TOOLS_DIR="{fb_tools}" '
                 f'LUNARIS_DOLBY_ZIP_SHA256="{zip_sha}" '
+                f'LUNARIS_DOLBY_FALLBACK_SHA256="{mod_sha}" '
                 f'LUNARIS_DOLBY_APK_SHA256="{apk_sha}" '
                 f'LUNARIS_DOLBY_PRIVAPP_XML_SHA256="{priv_sha}" '
                 f'LUNARIS_DOLBY_HIDDENAPI_XML_SHA256="{hid_sha}" '
                 f'LUNARIS_DOLBY_URL="http://127.0.0.1:9/nonexistent" '
-                f'LUNARIS_DOLBY_FALLBACK_URL="file://{fake_zip}" '
+                f'LUNARIS_DOLBY_FALLBACK_URL="file://{mod_zip_1}" '
                 f'install_lunaris_dolby 35 "{fb_out}"'
             )
             self.assertEqual(r_fb.returncode, 0, r_fb.stdout + r_fb.stderr)
             self.assertIn("fallback mirror", r_fb.stdout + r_fb.stderr)
             self.assertTrue((fb_out / "product/priv-app/LunarisDolby/LunarisDolby.apk").is_file())
+            self.assertEqual(
+                (fb_out / "product/etc/permissions/privapp-permissions-dolby.xml").read_bytes(),
+                privapp_xml,
+            )
 
-            # 4. Fallback SHA-256 mismatch fails cleanly
+            # 5. Fallback SHA-256 mismatch fails cleanly
             bad_tools = t / "bad_tools"
             bad_out = t / "bad_out"
             r_bad = run_ld(
                 f'TOOLS_DIR="{bad_tools}" '
                 f'LUNARIS_DOLBY_ZIP_SHA256="{"0" * 64}" '
+                f'LUNARIS_DOLBY_FALLBACK_SHA256="{"0" * 64}" '
                 f'LUNARIS_DOLBY_URL="http://127.0.0.1:9/nonexistent" '
-                f'LUNARIS_DOLBY_FALLBACK_URL="file://{fake_zip}" '
+                f'LUNARIS_DOLBY_FALLBACK_URL="file://{mod_zip_1}" '
                 f'install_lunaris_dolby 35 "{bad_out}"'
             )
             self.assertNotEqual(r_bad.returncode, 0)
