@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       fstab_url:
-        description: 'Direct/GDrive URL to vendor/etc/fstab.* #1 (e.g. fstab.qcom, fstab.mt6897; multiple URLs separated by space/comma also supported)'
+        description: 'Link trực tiếp/GDrive tới vendor/etc/fstab.* #1 (vd: fstab.qcom; cho phép dán nhiều URL cách nhau bằng dấu phẩy , hoặc khoảng trắng)'
         required: false
         type: string
       fstab_url_2:
-        description: 'Optional Direct/GDrive URL to vendor/etc/fstab.* #2 (e.g. fstab.emmc, fstab.default)'
+        description: 'Link trực tiếp/GDrive tới vendor/etc/fstab.* #2 (tùy chọn, vd: fstab.emmc; cho phép dán nhiều URL cách nhau bằng dấu phẩy , hoặc khoảng trắng)'
         required: false
         type: string
       fstab_remove_avb:
