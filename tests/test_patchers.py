@@ -217,25 +217,38 @@ class TestXiaomiOSPatchers(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            # 1) fcm_surgical mode (default): patches Greeze + Aurogon + IS_INTERNATIONAL_BUILD, preserves CN_MODEL
+            # Copy unpatched fixtures first so standard mode is tested cleanly
+            import shutil
+
+            ms_std = Path(tmp) / "ms_std"
+            shutil.copytree(ms_root, ms_std)
+
+            # 1) fcm_surgical mode (default): injects CnNotifFixHook, gates Greeze + Aurogon + IS_INTERNATIONAL_BUILD, preserves CN_MODEL
             n_surg = cn_notification_fix.patch_miui_services(ms_root, mode="fcm_surgical")
-            self.assertEqual(n_surg, 4)
-            self.assertIn("const/4 v5, 0x1", bq.read_text())
-            self.assertNotIn("const/4 v0, 0x1", greeze.read_text())
-            self.assertIn("const/4 v0, 0x0", greeze.read_text())
+            self.assertGreaterEqual(n_surg, 5)
+            self.assertTrue((ms_root / "smali" / "com" / "miui" / "server" / "notiffix" / "CnNotifFixHook.smali").is_file())
+            self.assertIn("CnNotifFixHook;->bypassBg()Z", bq.read_text())
+            greeze_text = greeze.read_text()
+            self.assertIn("CnNotifFixHook;->keepGms()Z", greeze_text)
+            self.assertIn(":cond_xiaomios_gms_limit", greeze_text)
+            self.assertIn(":cond_xiaomios_is_gms", greeze_text)
             aurogon_text = aurogon.read_text()
             self.assertIn(".locals 1", aurogon_text)
             self.assertIn("cond_xiaomios_gms_shield", aurogon_text)
+            self.assertIn("CnNotifFixHook;->keepGms()Z", aurogon_text)
             self.assertIn("mContinueReason:I", aurogon_text)
             self.assertNotIn("const/4 v0, 0x0", pm.read_text())
 
             # Idempotency check in fcm_surgical mode
             self.assertEqual(cn_notification_fix.patch_miui_services(ms_root, mode="fcm_surgical"), 0)
 
-            # 2) standard mode: additionally forces PolicyManager.CN_MODEL = false
-            self.assertEqual(cn_notification_fix.patch_miui_services(ms_root, mode="standard"), 1)
-            self.assertIn("const/4 v0, 0x0", pm.read_text())
-            self.assertEqual(cn_notification_fix.patch_miui_services(ms_root, mode="standard"), 0)
+            # 2) standard mode: static IS_INTERNATIONAL_BUILD=true + PolicyManager.CN_MODEL=false
+            self.assertEqual(cn_notification_fix.patch_miui_services(ms_std, mode="standard"), 5)
+            std_bq = ms_std / "smali" / "com" / "android" / "server" / "am" / "BroadcastQueueModernStubImpl.smali"
+            std_pm = ms_std / "smali" / "com" / "miui" / "server" / "greeze" / "PolicyManager.smali"
+            self.assertIn("const/4 v5, 0x1", std_bq.read_text())
+            self.assertIn("const/4 v0, 0x0", std_pm.read_text())
+            self.assertEqual(cn_notification_fix.patch_miui_services(ms_std, mode="standard"), 0)
 
             # Secure flag
             wmsi = ms_root / "smali" / "com" / "android" / "server" / "wm" / "WindowManagerServiceImpl.smali"
@@ -1101,6 +1114,237 @@ class TestXiaomiOSPatchers(unittest.TestCase):
         referenced = set(re.findall(r"inputs\.([a-zA-Z0-9_-]+)", text))
         missing = referenced - set(declared)
         self.assertEqual(missing, set(), f"Workflow references undeclared inputs: {sorted(missing)}")
+
+    def test_cn_notif_hyperos4_and_powerkeeper(self):
+        import importlib.util
+
+        pk_spec = importlib.util.spec_from_file_location(
+            "powerkeeper_notif_fix", ROOT / "scripts" / "patches" / "powerkeeper_notif_fix.py"
+        )
+        pk_mod = importlib.util.module_from_spec(pk_spec)
+        assert pk_spec.loader is not None
+        pk_spec.loader.exec_module(pk_mod)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            # --- miui-services.jar HyperOS 4 new hook points ---
+            ms = t / "ms"
+            greeze_dir = ms / "smali_classes2" / "com" / "miui" / "server" / "greeze"
+            greeze_dir.mkdir(parents=True)
+            (greeze_dir / "PolicyManagerConfig.smali").write_text(
+                """.class public Lcom/miui/server/greeze/PolicyManagerConfig;
+.method public static isCnModel()Z
+    .locals 1
+    sget-boolean v0, Lcom/miui/server/greeze/PolicyManagerConfig;->sCnModel:Z
+    return v0
+.end method
+.method public static setCnModel(Z)V
+    .locals 0
+    sput-boolean p0, Lcom/miui/server/greeze/PolicyManagerConfig;->sCnModel:Z
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+            (greeze_dir / "DomesticPolicyManager.smali").write_text(
+                """.class public Lcom/miui/server/greeze/DomesticPolicyManager;
+.method public deferBroadcast(Ljava/lang/String;)Z
+    .locals 1
+    const/4 v0, 0x1
+    return v0
+.end method
+""",
+                encoding="utf-8",
+            )
+            (greeze_dir / "InternationalPolicyManager.smali").write_text(
+                """.class public Lcom/miui/server/greeze/InternationalPolicyManager;
+.method private isPushApp(Ljava/lang/String;)Z
+    .locals 5
+    const/4 v3, 0x6
+    const/4 v4, 0x0
+    if-ge v2, v3, :cond_1
+    return v4
+    :cond_1
+    const/4 v4, 0x1
+    return v4
+.end method
+""",
+                encoding="utf-8",
+            )
+            power_dir = greeze_dir / "power"
+            power_dir.mkdir()
+            (power_dir / "PolicyMaker.smali").write_text(
+                """.class public Lcom/miui/server/greeze/power/PolicyMaker;
+.method private isGoogleApps(Ljava/lang/String;)Z
+    .locals 2
+    sget-boolean v1, Lcom/miui/server/greeze/power/ConfigManager;->isGlobal:Z
+    return v1
+.end method
+""",
+                encoding="utf-8",
+            )
+            (greeze_dir / "GreezeManagerService.smali").write_text(
+                """.class public Lcom/miui/server/greeze/GreezeManagerService;
+.method public updateGmsNetStatus(Z)Z
+    .locals 4
+    return p1
+.end method
+.method private isAllowByGoogleFreeze(ILjava/lang/String;)Z
+    .locals 1
+    const/4 v0, 0x1
+    return v0
+.end method
+.method isAllowBroadcast(ILjava/lang/String;ILjava/lang/String;Ljava/lang/String;)Z
+    .locals 2
+    const-string v0, "com.google.android.gms"
+    invoke-virtual {p4, v0}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
+    move-result v0
+    if-eqz v0, :cond_c
+    iget-boolean v0, p0, Lcom/miui/server/greeze/GreezeManagerService;->mScreenOn:Z
+    if-nez v0, :cond_c
+    return v1
+    :cond_c
+    const/4 v1, 0x1
+    return v1
+.end method
+""",
+                encoding="utf-8",
+            )
+            # Non-hardcoded inner class number ($99 instead of $11)
+            (greeze_dir / "GreezeManagerService$99.smali").write_text(
+                """.class Lcom/miui/server/greeze/GreezeManagerService$99;
+.method public run()V
+    .locals 2
+    const-string v0, "com.google.android.gms"
+    iget-object v1, p0, Lcom/miui/server/greeze/GreezeManagerService$99;->val$pkgName:Ljava/lang/String;
+    invoke-virtual {v0, v1}, Ljava/lang/Object;->equals(Ljava/lang/Object;)Z
+    move-result v0
+    if-eqz v0, :cond_3
+    return-void
+    :cond_3
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+            (greeze_dir / "AurogonImmobulusMode.smali").write_text(
+                """.class public Lcom/miui/server/greeze/AurogonImmobulusMode;
+.method public triggerQuickFreezeAction(I)V
+    .locals 3
+    const-string v1, "com.google.android.gms"
+    iget-object v2, v0, Lcom/miui/server/greeze/AurogonAppInfo;->mPackageName:Ljava/lang/String;
+    invoke-virtual {v1, v2}, Ljava/lang/Object;->equals(Ljava/lang/Object;)Z
+    move-result v1
+    if-eqz v1, :cond_1
+    iget-object v1, p0, Lcom/miui/server/greeze/AurogonImmobulusMode;->mGreezeService:Lcom/miui/server/greeze/GreezeManagerService;
+    iget-boolean v1, v1, Lcom/miui/server/greeze/GreezeManagerService;->mScreenOn:Z
+    if-eqz v1, :cond_1
+    return-void
+    :cond_1
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+            wp = ms / "smali_classes2" / "com" / "miui" / "server" / "WakePathChecker.smali"
+            wp.write_text(
+                """.class public Lcom/miui/server/WakePathChecker;
+.method public check()Z
+    .locals 6
+    sget-boolean v5, Lmiui/os/Build;->IS_INTERNATIONAL_BUILD:Z
+    return v5
+.end method
+""",
+                encoding="utf-8",
+            )
+
+            edits = cn_notification_fix.patch_miui_services(ms, mode="fcm_surgical")
+            self.assertGreaterEqual(edits, 11)
+            # Hook injected into smali_classes2 (alongside GreezeManagerService)
+            self.assertTrue((ms / "smali_classes2" / "com" / "miui" / "server" / "notiffix" / "CnNotifFixHook.smali").is_file())
+            self.assertIn("resolveCnModel", (greeze_dir / "PolicyManagerConfig.smali").read_text())
+            self.assertIn("resolveSetCnModel", (greeze_dir / "PolicyManagerConfig.smali").read_text())
+            self.assertIn("keepGms()Z", (greeze_dir / "DomesticPolicyManager.smali").read_text())
+            self.assertIn("const/4 v3, 0x1", (greeze_dir / "InternationalPolicyManager.smali").read_text())
+            self.assertIn("cond_xiaomios_pm_global", (power_dir / "PolicyMaker.smali").read_text())
+            gms_text = (greeze_dir / "GreezeManagerService.smali").read_text()
+            self.assertIn("cond_xiaomios_gms_net", gms_text)
+            self.assertIn("isProtectedGmsPackage", gms_text)
+            self.assertIn("cond_xiaomios_gms_bc", gms_text)
+            self.assertIn("cond_xiaomios_gms_run", (greeze_dir / "GreezeManagerService$99.smali").read_text())
+            self.assertIn("cond_xiaomios_qf_scron", (greeze_dir / "AurogonImmobulusMode.smali").read_text())
+            self.assertIn("CnNotifFixHook;->bypassBg()Z", wp.read_text())
+            # Full idempotency
+            self.assertEqual(cn_notification_fix.patch_miui_services(ms, mode="fcm_surgical"), 0)
+
+            # --- PowerKeeper.apk smali patcher (A14-A17) ---
+            pk = t / "pk"
+            pk_utils = pk / "smali" / "com" / "miui" / "powerkeeper" / "utils"
+            pk_cloud = pk / "smali" / "com" / "miui" / "powerkeeper" / "cloudcontrol"
+            pk_millet = pk / "smali" / "com" / "miui" / "powerkeeper" / "millet"
+            for d in (pk_utils, pk_cloud, pk_millet):
+                d.mkdir(parents=True)
+            gms_obs = pk_utils / "GmsObserver.smali"
+            gms_obs.write_text(
+                """.class public Lcom/miui/powerkeeper/utils/GmsObserver;
+.method updateFrameworkGmsNetStatus(Z)Z
+    .locals 12
+    const-string p0, "PowerKeeper.GMS"
+    return p1
+.end method
+.method private isGmsControlEnabled()Z
+    .locals 2
+    iget-object v0, p0, Lcom/miui/powerkeeper/utils/GmsObserver;->mContext:Landroid/content/Context;
+    const/4 v0, 0x1
+    return v0
+.end method
+""",
+                encoding="utf-8",
+            )
+            cloud = pk_cloud / "CloudUpdateHideMode.smali"
+            cloud.write_text(
+                """.class public Lcom/miui/powerkeeper/cloudcontrol/CloudUpdateHideMode;
+.method private update()V
+    .locals 9
+    sget-boolean v3, Lmiui/os/Build;->IS_INTERNATIONAL_BUILD:Z
+    xor-int/2addr v3, v8
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+            millet = pk_millet / "MilletConfig.smali"
+            millet.write_text(
+                """.class public Lcom/miui/powerkeeper/millet/MilletConfig;
+.method public static isGlobal()Z
+    .locals 1
+    sget-boolean v0, Lmiui/os/Build;->IS_INTERNATIONAL_BUILD:Z
+    return v0
+.end method
+""",
+                encoding="utf-8",
+            )
+
+            pk_edits = pk_mod.patch_powerkeeper_smali(pk)
+            self.assertEqual(pk_edits, 5)
+            self.assertTrue((pk / "smali" / "com" / "miui" / "powerkeeper" / "notiffix" / "PowerKeeperNotifHook.smali").is_file())
+            obs_text = gms_obs.read_text()
+            self.assertIn("cond_xiaomios_pk_net", obs_text)
+            self.assertIn("cond_xiaomios_pk_ctrl", obs_text)
+            self.assertIn("cond_xiaomios_hide_gms", cloud.read_text())
+            self.assertIn("PowerKeeperNotifHook;->bypassBg()Z", millet.read_text())
+            # Full idempotency
+            self.assertEqual(pk_mod.patch_powerkeeper_smali(pk), 0)
+
+    def test_materials_release_urls(self):
+        fcm_sh = (ROOT / "scripts" / "core" / "cn_fcm_fix.sh").read_text(encoding="utf-8")
+        np_sh = (ROOT / "scripts" / "core" / "nothing_plugin.sh").read_text(encoding="utf-8")
+        self.assertIn("releases/download/materials", fcm_sh)
+        self.assertIn("bca7785926102109584a3bc1e6161ed99456b0700b90824f878d90c485037b19", fcm_sh)
+        self.assertIn(
+            "https://github.com/strong568/XiaomiOS_FrameworkPatcher/releases/download/materials/NothingPlugin_FreeStyle_1.0.zip",
+            np_sh,
+        )
 
 
     def test_kaorios_2062_hooks_relocation_abi_and_idempotency(self):
@@ -2054,26 +2298,38 @@ class TestXiaomiOSPatchers(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            # fcm_surgical mode patches DomesticPolicyManager, PolicyMaker, WakePathChecker, DeviceIdleControllerStubImpl
-            # and PRESERVES PolicyManager / PolicyManagerConfig
-            self.assertEqual(cn_notification_fix.patch_miui_services(ms, mode="fcm_surgical"), 4)
+            import shutil
+
+            ms_std = Path(tmp) / "ms_std"
+            shutil.copytree(ms, ms_std)
+
+            # fcm_surgical mode injects CnNotifFixHook, patches DomesticPolicyManager, PolicyMaker,
+            # WakePathChecker, DeviceIdleControllerStubImpl, and hooks PolicyManagerConfig while
+            # PRESERVING legacy PolicyManager.CN_MODEL
+            edits_surg = cn_notification_fix.patch_miui_services(ms, mode="fcm_surgical")
+            self.assertEqual(edits_surg, 7)
             self.assertIn("const/4 v7, 0x0", dm.read_text())
-            self.assertIn("const/4 v4, 0x1", pmaker.read_text())
-            self.assertIn("const/4 v5, 0x1", wp.read_text())
-            self.assertIn("const/4 v2, 0x1", di.read_text())
+            self.assertIn("CnNotifFixHook;->keepGms()Z", pmaker.read_text())
+            self.assertIn("CnNotifFixHook;->bypassBg()Z", wp.read_text())
+            self.assertIn("CnNotifFixHook;->bypassBg()Z", di.read_text())
             self.assertNotIn("const/4 v7, 0x0", pm.read_text())
-            self.assertNotIn("const/4 v3, 0x0", pmc.read_text())
-            self.assertNotIn("const/4 p0, 0x0", pmc.read_text())
+            self.assertIn("resolveCnModel", pmc.read_text())
+            self.assertIn("resolveSetCnModel", pmc.read_text())
             # Idempotent in fcm_surgical mode
             self.assertEqual(cn_notification_fix.patch_miui_services(ms, mode="fcm_surgical"), 0)
 
-            # standard mode additionally forces PolicyManager.CN_MODEL and PolicyManagerConfig.sCnModel false (register-agnostic)
-            self.assertEqual(cn_notification_fix.patch_miui_services(ms, mode="standard"), 3)
-            self.assertIn("const/4 v7, 0x0", pm.read_text())
-            self.assertIn("const/4 v3, 0x0", pmc.read_text())
-            self.assertIn("const/4 p0, 0x0", pmc.read_text())
+            # standard mode statically forces PolicyMaker/WakePath/DeviceIdle/PolicyManager.CN_MODEL/PolicyManagerConfig.sCnModel
+            self.assertEqual(cn_notification_fix.patch_miui_services(ms_std, mode="standard"), 7)
+            self.assertIn("const/4 v7, 0x0", (ms_std / dm.relative_to(ms)).read_text())
+            self.assertIn("const/4 v4, 0x1", (ms_std / pmaker.relative_to(ms)).read_text())
+            self.assertIn("const/4 v5, 0x1", (ms_std / wp.relative_to(ms)).read_text())
+            self.assertIn("const/4 v2, 0x1", (ms_std / di.relative_to(ms)).read_text())
+            self.assertIn("const/4 v7, 0x0", (ms_std / pm.relative_to(ms)).read_text())
+            std_pmc = (ms_std / pmc.relative_to(ms)).read_text()
+            self.assertIn("const/4 v3, 0x0", std_pmc)
+            self.assertIn("const/4 p0, 0x0", std_pmc)
             # Idempotent in standard mode
-            self.assertEqual(cn_notification_fix.patch_miui_services(ms, mode="standard"), 0)
+            self.assertEqual(cn_notification_fix.patch_miui_services(ms_std, mode="standard"), 0)
 
 
 if __name__ == "__main__":

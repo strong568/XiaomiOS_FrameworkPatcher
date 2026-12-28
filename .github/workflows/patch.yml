@@ -49,11 +49,11 @@ on:
         required: false
         type: string
       miui_systemui_url:
-        description: 'Optional Direct/GDrive URL to stock MiuiSystemUI.apk (enables Stock-ROM 3-Pill Extended Power Menu without LSPosed when extended_power_menu=true)'
+        description: 'Optional URL(s) to MiuiSystemUI.apk and/or PowerKeeper.apk (comma/space separated; enables 3-Pill EPM and/or CN GMS bypass)'
         required: false
         type: string
       miui_systemui_plugin_url:
-        description: 'Optional URL/GDrive link: stock MiuiSystemUIPlugin.apk (for header_bar) OR custom NothingPlugin_FreeStyle_1.0.zip mirror (empty = default pinned Drive link)'
+        description: 'Optional URL/GDrive link: stock MiuiSystemUIPlugin.apk (for header_bar) OR custom NothingPlugin_FreeStyle_1.0.zip mirror (empty = Drive + materials fallback)'
         required: false
         type: string
       device_features_url:
@@ -184,7 +184,7 @@ jobs:
           sudo apt-get install -y zip unzip curl wget python3 python3-pip
           pip3 install --break-system-packages gdown || pip3 install gdown
 
-      - name: Cache tools (apktool, Kaorios 2.0.6.2/2.0.6.4 & FCM Fix v1.5)
+      - name: Cache tools (apktool, Kaorios 2.0.6.2/2.0.6.4, FCM Fix v1.5 & NothingPlugin 1.0)
         uses: actions/cache@v4
         with:
           path: |
@@ -192,11 +192,12 @@ jobs:
             tools/kaorios-2.0.6.2
             tools/kaorios-patcher-all.jar
             tools/HyperOS_FCM_OnTheFly_Fix-v1.5.zip
+            tools/NothingPlugin_FreeStyle_1.0.zip
             tools/fcm-host
             ~/.gradle/caches
-          key: xiaomios-tools-2.0.6.2-2.0.6.4-fcm1.5-${{ runner.os }}-${{ hashFiles('tools/versions.lock') }}
+          key: xiaomios-tools-2.0.6.2-2.0.6.4-fcm1.5-np1.0-${{ runner.os }}-${{ hashFiles('tools/versions.lock') }}
 
-      - name: Download input JARs & optional SystemUI APKs
+      - name: Download input JARs & optional SystemUI/PowerKeeper APKs
         env:
           FW_URL: ${{ inputs.framework_url }}
           SV_URL: ${{ inputs.services_url }}
@@ -240,7 +241,16 @@ jobs:
           [ -n "$SV_URL" ] && download_file "$SV_URL" "work/services.jar"
           [ -n "$MS_URL" ] && download_file "$MS_URL" "work/miui-services.jar"
           [ -n "$MF_URL" ] && download_file "$MF_URL" "work/miui-framework.jar"
-          [ -n "$SYSUI_URL" ] && download_file "$SYSUI_URL" "work/MiuiSystemUI.apk"
+          if [ -n "$SYSUI_URL" ]; then
+            IFS=', ' read -r -a _sysui_urls <<< "$SYSUI_URL"
+            for _u in "${_sysui_urls[@]}"; do
+              [ -z "$_u" ] && continue
+              case "$(printf '%s' "$_u" | tr '[:upper:]' '[:lower:]')" in
+                *powerkeeper*) download_file "$_u" "work/PowerKeeper.apk" ;;
+                *)             download_file "$_u" "work/MiuiSystemUI.apk" ;;
+              esac
+            done
+          fi
           if [ -n "$PLUGIN_URL" ]; then
             if [ "$PLUGIN_MODE" = "nothing_freestyle" ]; then
               echo "NOTHING_ZIP_URL=$PLUGIN_URL" >> "$GITHUB_ENV"

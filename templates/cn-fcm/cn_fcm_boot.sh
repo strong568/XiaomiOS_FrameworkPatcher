@@ -81,7 +81,21 @@ for _pkg in com.google.android.gms com.google.android.gsf com.android.vending; d
 done
 
 # 3. Disarm China ROM PowerKeeper GMS Firewall & DNS Blocker (retried at 0s, +5s, +15s)
+#    Respects runtime toggles persist.sys.notiffix.enable & persist.sys.notiffix.keep_gms (default true).
+_notiffix_prop_enabled() {
+    local _k="$1"
+    local _v
+    _v=$(getprop "$_k" 2>/dev/null | tr '[:upper:]' '[:lower:]')
+    case "$_v" in
+        false|0) return 1 ;;
+        *)       return 0 ;;
+    esac
+}
+
 _disarm_powerkeeper_cn() {
+    if ! _notiffix_prop_enabled persist.sys.notiffix.enable || ! _notiffix_prop_enabled persist.sys.notiffix.keep_gms; then
+        return 0
+    fi
     for _delay in 0 5 15; do
         [ "$_delay" -gt 0 ] && sleep "$_delay"
         if command -v content >/dev/null 2>&1; then
@@ -89,6 +103,8 @@ _disarm_powerkeeper_cn() {
                 --method PUT_misc --arg gms_control --extra value:s:false 2>/dev/null || true
             content update --uri content://com.miui.powerkeeper.configure/userTable \
                 --bind bgControl:s:miuiAuto --where "pkgName='com.android.vending' AND userId=0" 2>/dev/null || true
+            content update --uri content://com.miui.powerkeeper.configure/userTable \
+                --bind bgControl:s:noRestrict --where "pkgName='com.google.android.gms' AND userId=0" 2>/dev/null || true
         fi
         iptables -F gms_wall 2>/dev/null || true
         ip6tables -F gms_wall 2>/dev/null || true

@@ -68,6 +68,11 @@ EOF
                 ;;
         esac
     fi
+    if [ -f "${WORK_DIR}/PowerKeeper_patched.apk" ]; then
+        mkdir -p "$build_dir/system/priv-app/PowerKeeper"
+        cp "${WORK_DIR}/PowerKeeper_patched.apk" "$build_dir/system/priv-app/PowerKeeper/PowerKeeper.apk"
+        log "  • Bundled patched PowerKeeper.apk (CN GMS Control Bypass)"
+    fi
     if [ -f "${WORK_DIR}/device_features_patched.xml" ]; then
         local df_name="${DEVICE_FEATURES_BASENAME:-${device_name}.xml}"
         mkdir -p "$build_dir/system/product/etc/device_features"

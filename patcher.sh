@@ -36,6 +36,7 @@ Optional Target Overrides:
   --miui-framework <path>         Path to miui-framework.jar (default: <work-dir>/miui-framework.jar)
   --miui-systemui <path>          Path to stock MiuiSystemUI.apk (optional, for Stock-ROM Extended Power Menu)
   --miui-systemui-plugin <path>   Path to stock MiuiSystemUIPlugin.apk (optional, for Control Center header / full mod)
+  --powerkeeper <path>            Path to stock PowerKeeper.apk (optional, enables surgical GMS control bypass for CN ROMs)
 
 Feature Flags:
   --disable-signature-verification  CorePatch / Signature Verification Bypass (framework + services + miui-services)
@@ -53,12 +54,12 @@ Feature Flags:
   --fakegapps                       Standalone FakeGApps signature spoofing for microG (services.jar)
   --cn-notification-fix             Enable China MIUI/HyperOS Notification & FCM Fix (auto-enabled when --rom-region cn)
   --no-cn-notification-fix          Explicitly disable CN Notification Fix even when --rom-region cn
-  --cn-notification-mode <mode>     fcm_surgical (default: biplobsd v1.5 + WebUI + Smali fallback) or standard
+  --cn-notification-mode <mode>     fcm_surgical (default: biplobsd v1.5 + CnNotifFixHook + WebUI + PowerKeeper) or standard
   --fix-theme-reset                 Fix Xiaomi MIUI/HyperOS Theme & Font Auto-Reset (miui-framework + miui-services)
   --extended-power-menu             Extended Power Menu reboot(I)V (framework + services + optional stock MiuiSystemUI.apk)
   --hyperos4-systemui-mods          HyperOS 4 MiuiSystemUI.apk mods (HeaderWeather, DualSignal, NotifAppIcon, mi17 privacy/focus, DataUsage, IME bottom)
   --systemui-plugin-mode <mode>     MiuiSystemUIPlugin.apk mod: none (default), auto (NothingPlugin on HyperOS 3+/A15+, else header_bar), nothing_freestyle (HyperOS 3/3.1/4, A15+), or header_bar (A13+ Clock+Weather+↻/⏻/⚙)
-  --nothing-plugin-zip <path|url>   Optional override path/URL for NothingPlugin_FreeStyle_1.0.zip (default: pinned Drive URL + SHA-256)
+  --nothing-plugin-zip <path|url>   Optional override path/URL for NothingPlugin_FreeStyle_1.0.zip (default: pinned Drive URL + materials fallback + SHA-256)
   --lunaris-dolby                   Bundle LunarisDolby (ProjectZK, A13+ / API 33+, requires vendor Dolby HAL UUID 9d4921da-8225-4f29-aefa-39537a04bcaa)
   --lunaris-dolby-zip <path|url>    Optional override path/URL for LunarisDolby_ProjectZK.zip (default: pinned Drive URL + SHA-256)
   --allow-all-rotations             Enable 360°/180° screen rotation via Settings.System allow_all_rotations (framework + services)
@@ -131,7 +132,7 @@ main() {
     local rom_region="global"
     local device_name=""
     local version_name=""
-    local fw_jar="" sv_jar="" miui_sv_jar="" miui_fw_jar="" sysui_apk="" plugin_apk="" device_features_xml=""
+    local fw_jar="" sv_jar="" miui_sv_jar="" miui_fw_jar="" sysui_apk="" plugin_apk="" pk_apk="" device_features_xml=""
 
     local f_sig=0 f_kaorios_109=0 f_kaorios_2062=0 f_kaorios_2064=0 f_cn_notif=0 f_no_cn_notif=0
     local f_theme_reset=0 f_epm=0 f_h4_sysui=0 f_rotations=0 f_abm=0 f_fps_90_1=0 f_disable_ota=1 f_disable_ota_explicit=0 f_settings_helper=0 f_secure=0 f_gboard=0 f_fakegapps=0 f_lunaris_dolby=0 f_max_freeform=0 f_unlock_ce=0
@@ -153,6 +154,7 @@ main() {
             --miui-framework) shift; miui_fw_jar="${1:-}" ;;
             --miui-systemui) shift; sysui_apk="${1:-}" ;;
             --miui-systemui-plugin) shift; plugin_apk="${1:-}" ;;
+            --powerkeeper) shift; pk_apk="${1:-}" ;;
             --device-features) shift; device_features_xml="${1:-}" ;;
             --disable-signature-verification) f_sig=1 ;;
             --kaorios|--kaorios-version)
@@ -260,6 +262,7 @@ main() {
     [ -n "$miui_fw_jar" ] && [ "$(realpath "$miui_fw_jar")" != "$(realpath -m "$WORK_DIR/miui-framework.jar")" ] && cp "$miui_fw_jar" "$WORK_DIR/miui-framework.jar"
     [ -n "$sysui_apk" ] && [ "$(realpath "$sysui_apk")" != "$(realpath -m "$WORK_DIR/MiuiSystemUI.apk")" ] && cp "$sysui_apk" "$WORK_DIR/MiuiSystemUI.apk"
     [ -n "$plugin_apk" ] && [ "$(realpath "$plugin_apk")" != "$(realpath -m "$WORK_DIR/MiuiSystemUIPlugin.apk")" ] && cp "$plugin_apk" "$WORK_DIR/MiuiSystemUIPlugin.apk"
+    [ -n "$pk_apk" ] && [ "$(realpath "$pk_apk")" != "$(realpath -m "$WORK_DIR/PowerKeeper.apk")" ] && cp "$pk_apk" "$WORK_DIR/PowerKeeper.apk"
     if [ -n "$device_features_xml" ]; then
         [ -f "$device_features_xml" ] || { err "device_features XML not found: $device_features_xml"; exit 1; }
         export DEVICE_FEATURES_BASENAME
@@ -354,6 +357,7 @@ main() {
     [ $f_kaorios_2062 -eq 1 ] && features_csv="${features_csv:+$features_csv,}kaorios_toolbox_2062"
     [ $f_kaorios_2064 -eq 1 ] && features_csv="${features_csv:+$features_csv,}kaorios_toolbox_2064"
     [ $f_cn_notif -eq 1 ] && features_csv="${features_csv:+$features_csv,}cn_notification_fix_${cn_notif_mode}"
+    [ $f_cn_notif -eq 1 ] && [ -f "$WORK_DIR/PowerKeeper.apk" ] && features_csv="${features_csv:+$features_csv,}powerkeeper_notif_fix"
     [ $f_theme_reset -eq 1 ] && features_csv="${features_csv:+$features_csv,}fix_theme_reset"
     [ $f_epm -eq 1 ] && features_csv="${features_csv:+$features_csv,}extended_power_menu"
     [ $f_h4_sysui -eq 1 ] && features_csv="${features_csv:+$features_csv,}hyperos4_systemui_mods"
@@ -382,7 +386,7 @@ main() {
     if [ $f_cn_notif -eq 1 ] && [ "$cn_notif_mode" = "fcm_surgical" ] && [ -f "$WORK_DIR/services.jar" ] && [ -f "$WORK_DIR/miui-services.jar" ]; then
         defer_cn_smali=1
     fi
-    if [ $f_sig -eq 1 ] || [ $f_kaorios_109 -eq 1 ] || [ $f_kaorios_2062 -eq 1 ] || [ $f_theme_reset -eq 1 ] || [ $f_epm -eq 1 ] || [ $f_h4_sysui -eq 1 ] || [ "$plugin_mode" = "header_bar" ] || [ $f_rotations -eq 1 ] || [ $f_abm -eq 1 ] || [ $f_settings_helper -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ] || [ $f_max_freeform -gt 0 ] || [ $f_unlock_ce -eq 1 ] || { [ $f_cn_notif -eq 1 ] && [ $defer_cn_smali -eq 0 ]; }; then
+    if [ $f_sig -eq 1 ] || [ $f_kaorios_109 -eq 1 ] || [ $f_kaorios_2062 -eq 1 ] || [ $f_theme_reset -eq 1 ] || [ $f_epm -eq 1 ] || [ $f_h4_sysui -eq 1 ] || [ "$plugin_mode" = "header_bar" ] || [ $f_rotations -eq 1 ] || [ $f_abm -eq 1 ] || [ $f_settings_helper -eq 1 ] || [ $f_secure -eq 1 ] || [ $f_gboard -eq 1 ] || [ $f_max_freeform -gt 0 ] || [ $f_unlock_ce -eq 1 ] || { [ $f_cn_notif -eq 1 ] && { [ $defer_cn_smali -eq 0 ] || [ -f "$WORK_DIR/PowerKeeper.apk" ]; }; }; then
         need_apktool=1
     fi
     if [ $need_apktool -eq 1 ]; then
@@ -520,6 +524,15 @@ main() {
             [ "$fb_out" != "${WORK_DIR}/miui-services_patched.jar" ] && mv -f "$fb_out" "${WORK_DIR}/miui-services_patched.jar"
             rm -rf "$fb_dir"
         fi
+    fi
+
+    # 5b. Optional stock PowerKeeper.apk DEX-only CN GMS control bypass (A13-A17+)
+    if [ $f_cn_notif -eq 1 ] && [ -f "$WORK_DIR/PowerKeeper.apk" ]; then
+        ensure_apktool || exit 1
+        python3 "${SCRIPTS_DIR}/patches/powerkeeper_notif_fix.py" \
+            --apk "$WORK_DIR/PowerKeeper.apk" \
+            --out "$WORK_DIR/PowerKeeper_patched.apk" \
+            --apktool "${TOOLS_DIR}/apktool.jar"
     fi
 
     # 6. KaoriosToolbox 2.0.6.4 (or 2.0.6.2 / 1.0.9 mode tracking + standalone FakeGApps)

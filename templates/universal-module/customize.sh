@@ -36,7 +36,8 @@ done
 for apk in \
   "$MODPATH/system/system_ext/priv-app/MiuiSystemUI/MiuiSystemUI.apk" \
   "$MODPATH/system/system_ext/priv-app/MiuiSystemUIPlugin/MiuiSystemUIPlugin.apk" \
-  "$MODPATH/system/product/priv-app/LunarisDolby/LunarisDolby.apk"; do
+  "$MODPATH/system/product/priv-app/LunarisDolby/LunarisDolby.apk" \
+  "$MODPATH/system/priv-app/PowerKeeper/PowerKeeper.apk"; do
   [ -f "$apk" ] || continue
   sz=$(stat -c %s "$apk" 2>/dev/null || wc -c < "$apk" 2>/dev/null || echo 0)
   if [ -z "$sz" ] || [ "$sz" -eq 0 ]; then
@@ -52,7 +53,7 @@ for df in "$MODPATH/system/product/etc/device_features"/*.xml "$MODPATH/system/v
 done
 
 if [ "$JAR_COUNT" -eq 0 ] && [ "$APK_COUNT" -eq 0 ] && [ "$FPS_COUNT" -eq 0 ]; then
-  fail_install "❌ ERROR: No patched framework JARs, SystemUI/Dolby APKs, or device_features XML found in module."
+  fail_install "❌ ERROR: No patched framework JARs, SystemUI/Dolby/PowerKeeper APKs, or device_features XML found in module."
 fi
 ui_print "✓ Verified $JAR_COUNT patched JAR(s), $APK_COUNT APK(s), $FPS_COUNT device_features XML(s)"
 
@@ -178,6 +179,30 @@ check_dolby_hal_compat() {
 
 if [ -f "$MODPATH/system/product/priv-app/LunarisDolby/LunarisDolby.apk" ]; then
   check_dolby_hal_compat
+fi
+
+# Auto-match real PowerKeeper partition & directory on target device
+PK_SRC="$MODPATH/system/priv-app/PowerKeeper/PowerKeeper.apk"
+if [ -f "$PK_SRC" ]; then
+  for _cand in \
+    /system/priv-app/PowerKeeper/PowerKeeper.apk \
+    /system/app/PowerKeeper/PowerKeeper.apk \
+    /system_ext/priv-app/PowerKeeper/PowerKeeper.apk \
+    /system_ext/app/PowerKeeper/PowerKeeper.apk \
+    /product/priv-app/PowerKeeper/PowerKeeper.apk \
+    /product/app/PowerKeeper/PowerKeeper.apk; do
+    if [ -f "$_cand" ]; then
+      _rel="${_cand#/system}"
+      _dst="$MODPATH/system${_rel}"
+      if [ "$_dst" != "$PK_SRC" ]; then
+        mkdir -p "$(dirname "$_dst")"
+        mv -f "$PK_SRC" "$_dst"
+        rmdir "$MODPATH/system/priv-app/PowerKeeper" 2>/dev/null || true
+      fi
+      ui_print "✓ Matched PowerKeeper mount path: $_cand"
+      break
+    fi
+  done
 fi
 
 # 4-ABI libkaoripif.so selection (arm64, arm, x86_64, x86)
