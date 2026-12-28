@@ -86,6 +86,100 @@ if [ -f "$PLUGIN_SRC" ]; then
   done
 fi
 
+# Non-blocking Dolby HAL compatibility check for LunarisDolby (ProjectZK)
+check_dolby_hal_compat() {
+  _droot="${DOLBY_CHECK_ROOT:-}"
+  _uuid="9d4921da-8225-4f29-aefa-39537a04bcaa"
+  _found_cfg=""
+  _found_line=""
+
+  for _cfg in \
+    "${_droot}/vendor/etc/audio_effects"*.xml \
+    "${_droot}/vendor/etc/audio/audio_effects"*.xml \
+    "${_droot}/vendor/etc/sound_effects/"*.xml \
+    "${_droot}/odm/etc/audio_effects"*.xml \
+    "${_droot}/odm/etc/audio/audio_effects"*.xml \
+    "${_droot}/system_ext/etc/audio_effects"*.xml \
+    "${_droot}/product/etc/audio_effects"*.xml \
+    "${_droot}/vendor/etc/audio_effects"*.conf \
+    "${_droot}/odm/etc/audio_effects"*.conf; do
+    [ -f "$_cfg" ] || continue
+    _hit=$(grep -i "$_uuid" "$_cfg" 2>/dev/null | grep -v '^[[:space:]]*<!--' | grep -v '^[[:space:]]*#' | head -n 1 || true)
+    if [ -n "$_hit" ]; then
+      _found_cfg="$_cfg"
+      _found_line="$_hit"
+      break
+    fi
+  done
+
+  if [ -n "$_found_cfg" ]; then
+    _disp_cfg="$_found_cfg"
+    [ -n "$_droot" ] && _disp_cfg="${_found_cfg#$_droot}"
+    _lib=$(printf '%s\n' "$_found_line" | sed -n "s/.*library=[\"']\([^\"']*\)[\"'].*/\1/p")
+    case "$_lib" in
+      ''|*[!A-Za-z0-9_.-]*) _lib="" ;;
+    esac
+    if [ -n "$_lib" ]; then
+      ui_print "✓ Dolby HAL check: FOUND UUID $_uuid in $_disp_cfg (library=$_lib)"
+      _so=$(grep -v '^[[:space:]]*<!--' "$_found_cfg" 2>/dev/null \
+        | grep -E "<library[^>]*name=[\"']${_lib}[\"']" | head -n 1 \
+        | sed -n "s/.*path=[\"']\([^\"']*\)[\"'].*/\1/p" || true)
+      if [ -n "$_so" ]; then
+        _so_found=""
+        for _sfx in \
+          "${_droot}/vendor/lib64/soundfx/$_so" \
+          "${_droot}/vendor/lib/soundfx/$_so" \
+          "${_droot}/odm/lib64/soundfx/$_so" \
+          "${_droot}/odm/lib/soundfx/$_so" \
+          "${_droot}/system_ext/lib64/soundfx/$_so" \
+          "${_droot}/system_ext/lib/soundfx/$_so"; do
+          if [ -f "$_sfx" ]; then
+            _so_found="$_sfx"
+            [ -n "$_droot" ] && _so_found="${_sfx#$_droot}"
+            break
+          fi
+        done
+        if [ -n "$_so_found" ]; then
+          ui_print "✓ Dolby effect library: FOUND ($_so_found)"
+        else
+          ui_print "! WARNING: Dolby library '$_so' (referenced by '$_lib') not found in soundfx/!"
+        fi
+      fi
+    else
+      ui_print "✓ Dolby HAL check: FOUND UUID $_uuid in $_disp_cfg"
+    fi
+  else
+    ui_print "! WARNING: Dolby HAL UUID $_uuid NOT found in /vendor/etc or /odm/etc audio_effects configs!"
+    ui_print "! LunarisDolby requires a vendor Dolby HAL (or a separate Dolby HAL port module) to work."
+  fi
+
+  # Informational notice if stock Dolby / DAX app or service is already present
+  for _dapp in \
+    "${_droot}/system_ext/priv-app/"* \
+    "${_droot}/product/priv-app/"* \
+    "${_droot}/vendor/app/"* \
+    "${_droot}/odm/app/"* \
+    "${_droot}/system/priv-app/"* \
+    "${_droot}/system/app/"*; do
+    [ -d "$_dapp" ] || continue
+    _base=$(basename "$_dapp")
+    [ "$_base" = "LunarisDolby" ] && continue
+    _low=$(printf '%s' "$_base" | tr '[:upper:]' '[:lower:]')
+    case "$_low" in
+      *dolby*|*dax*)
+        _disp_app="$_dapp"
+        [ -n "$_droot" ] && _disp_app="${_dapp#$_droot}"
+        ui_print "! Note: Stock Dolby app/service detected ($_disp_app). Avoid changing presets in both apps at once."
+        break
+        ;;
+    esac
+  done
+}
+
+if [ -f "$MODPATH/system/product/priv-app/LunarisDolby/LunarisDolby.apk" ]; then
+  check_dolby_hal_compat
+fi
+
 # 4-ABI libkaoripif.so selection (arm64, arm, x86_64, x86)
 TARGET_ARCH="${ARCH:-}"
 if [ -z "$TARGET_ARCH" ]; then
