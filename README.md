@@ -96,5 +96,6 @@ Xem đầy đủ tùy chọn bằng `./patcher.sh --help`.
 - [hzzmonetvn/Kaorios-Patcher](https://github.com/hzzmonetvn/Kaorios-Patcher)
 - [biplobsd/fcm_notification_fix](https://github.com/biplobsd/fcm_notification_fix) (MIT License — HyperOS FCM OnTheFly Fix v1.5)
 - [Jefino9488/FrameworkForgePatcher](https://github.com/Jefino9488/FrameworkForgePatcher) (Non-Commercial Attribution License — `CnNotifFixHook`, HyperOS 4 `PolicyManagerConfig` / `DomesticPolicyManager` / `InternationalPolicyManager` / `WakePathChecker` / `AutoStart` / `ProcessSceneCleaner` & `PowerKeeper` `GmsObserver`/`CloudUpdateHideMode` hook points)
+- [ahmadwael/NativeForgeRom](https://github.com/ahmadwael/NativeForgeRom) (Non-Commercial Attribution License — workflow riêng `.github/workflows/nfr.yml` với fallback mirror tại release `NFR`, dựa trên `FrameworkForgePatcher` của Jefino9488)
 - [lth1503ahihi/PenguinOS](https://github.com/lth1503ahihi/PenguinOS) (`NOTIFICATION_FIX` A13–A17 — `GmsObserver.isGmsControlEnabled` & `MilletConfig` PowerKeeper patterns)
 - [FrameworksForge/FrameworkPatcher](https://github.com/FrameworksForge/FrameworkPatcher)

@@ -1,0 +1,359 @@
+name: NativeForgeRom (NFR) Patcher — HyperOS A15+
+
+# Dedicated NativeForgeRom (NFR) workflow reusing this repo's apktool, jar_ops (mime.types guard),
+# invoke_custom_a15, CorePatch, Theme Reset Fix, CN FCM/PowerKeeper fix, and manifest helpers.
+# Upstream: https://github.com/ahmadwael/NativeForgeRom (V1.0)
+# Fallback mirror: https://github.com/strong568/XiaomiOS_FrameworkPatcher/releases/download/NFR/
+
+on:
+  workflow_dispatch:
+    inputs:
+      android_version:
+        description: 'Android version (auto = detect from JAR DEX; HyperOS 2/3/4 = A15/A16/A17)'
+        required: true
+        default: 'auto'
+        type: choice
+        options:
+          - 'auto'
+          - '15'
+          - '16'
+          - '17'
+      device_codename:
+        description: 'Device codename (e.g. houji, nuwa, xuanyuan)'
+        required: true
+        type: string
+      rom_version:
+        description: 'ROM / Firmware version (e.g. OS2.0.100, OS3.0.1, OS4.0.2)'
+        required: true
+        type: string
+      framework_url:
+        description: 'Direct/GDrive URL to stock framework.jar (REQUIRED)'
+        required: true
+        type: string
+      services_url:
+        description: 'Direct/GDrive URL to stock services.jar (REQUIRED)'
+        required: true
+        type: string
+      miui_services_url:
+        description: 'Optional Direct/GDrive URL to stock miui-services.jar (for CN Notification/FCM Fix, Theme Fix, MIUI Signature Bypass)'
+        required: false
+        type: string
+      miui_framework_url:
+        description: 'Optional Direct/GDrive URL to stock miui-framework.jar (for Theme Reset Fix)'
+        required: false
+        type: string
+      powerkeeper_url:
+        description: 'Optional Direct/GDrive URL to stock PowerKeeper.apk (for CN PowerKeeper DEX-only GMS bypass)'
+        required: false
+        type: string
+      rom_region:
+        description: 'ROM region (cn = auto-enables CN Notification & FCM Fix when miui-services.jar is provided)'
+        required: true
+        default: 'cn'
+        type: choice
+        options:
+          - 'cn'
+          - 'global'
+      disable_secure_flag:
+        description: 'Enable NFR runtime-toggleable Disable Secure Flag hooks (controlled via NFR Manager)'
+        required: false
+        default: true
+        type: boolean
+      disable_signature_verification:
+        description: 'Also apply CorePatch Signature Verification Bypass (reuses repo signature_bypass.py)'
+        required: false
+        default: false
+        type: boolean
+      fix_theme_reset:
+        description: 'Also apply Xiaomi Theme & Font Auto-Reset Fix (when miui-framework/miui-services provided)'
+        required: false
+        default: true
+        type: boolean
+      cn_notification_mode:
+        description: 'CN Notification/FCM mode (when rom_region=cn and miui-services.jar provided): fcm_surgical, standard, or off'
+        required: false
+        default: 'fcm_surgical'
+        type: choice
+        options:
+          - 'fcm_surgical'
+          - 'standard'
+          - 'off'
+      output_mode:
+        description: 'Output packaging mode: both (Module ZIP + Inside-ROM files), root_module, or inside_rom'
+        required: false
+        default: 'both'
+        type: choice
+        options:
+          - 'both'
+          - 'root_module'
+          - 'inside_rom'
+      nfr_zip_url:
+        description: 'Optional override URL for NativeForgeRomPatcher.zip (empty = upstream V1.0 + repo NFR fallback mirror)'
+        required: false
+        type: string
+
+jobs:
+  patch-nfr:
+    name: Patch NFR A${{ inputs.android_version }} (${{ inputs.device_codename }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zip unzip curl wget python3 python3-pip
+          pip3 install --break-system-packages gdown || pip3 install gdown
+
+      - name: Cache tools (apktool, NFR v1.0 & FCM Fix v1.5)
+        uses: actions/cache@v4
+        with:
+          path: |
+            tools/apktool.jar
+            tools/nfr
+            tools/HyperOS_FCM_OnTheFly_Fix-v1.5.zip
+            tools/fcm-host
+          key: xiaomios-nfr-v1.0-fcm1.5-${{ runner.os }}-${{ hashFiles('tools/versions.lock') }}
+
+      - name: Download stock JARs & optional APKs
+        env:
+          FW_URL: ${{ inputs.framework_url }}
+          SV_URL: ${{ inputs.services_url }}
+          MS_URL: ${{ inputs.miui_services_url }}
+          MF_URL: ${{ inputs.miui_framework_url }}
+          PK_URL: ${{ inputs.powerkeeper_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p work
+
+          download_file() {
+            local url="$1"
+            local out="$2"
+            local min_sz="${3:-100000}"
+            echo "Downloading $out..."
+            if echo "$url" | grep -q "drive.google.com"; then
+              local fid
+              fid=$(echo "$url" | sed -n 's|.*/d/\([^/?]*\).*|\1|p')
+              if [ -n "$fid" ]; then
+                gdown -O "$out" "$fid"
+              else
+                gdown -O "$out" "$url"
+              fi
+            else
+              curl -fsSL -L -o "$out" "$url"
+            fi
+            local sz
+            sz=$(stat -c %s "$out")
+            echo "✓ Downloaded $out (${sz} bytes)"
+            if [ "$sz" -lt "$min_sz" ]; then
+              echo "❌ Error: $out looks too small (${sz} bytes). Check URL."
+              exit 1
+            fi
+          }
+
+          download_file "$FW_URL" "work/framework.jar"
+          download_file "$SV_URL" "work/services.jar"
+          [ -n "$MS_URL" ] && download_file "$MS_URL" "work/miui-services.jar"
+          [ -n "$MF_URL" ] && download_file "$MF_URL" "work/miui-framework.jar"
+          [ -n "$PK_URL" ] && download_file "$PK_URL" "work/PowerKeeper.apk"
+
+      - name: Patch with NativeForgeRom (NFR) + optional repo patches
+        env:
+          ANDROID_IN: ${{ inputs.android_version }}
+          ROM_REGION: ${{ inputs.rom_region }}
+          DEVICE_CODENAME: ${{ inputs.device_codename }}
+          ROM_VERSION: ${{ inputs.rom_version }}
+          OPT_SECURE: ${{ inputs.disable_secure_flag }}
+          OPT_SIG: ${{ inputs.disable_signature_verification }}
+          OPT_THEME: ${{ inputs.fix_theme_reset }}
+          CN_MODE: ${{ inputs.cn_notification_mode }}
+          OUTPUT_MODE: ${{ inputs.output_mode }}
+          NFR_ZIP_OVERRIDE: ${{ inputs.nfr_zip_url }}
+          WORKFLOW_RUN_ID: ${{ github.run_id }}
+          WORKFLOW_URL: "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: |
+          set -euo pipefail
+          chmod +x patcher.sh scripts/core/*.sh
+
+          export PROJECT_ROOT="$PWD"
+          export WORK_DIR="$PWD/work"
+          export TOOLS_DIR="$PWD/tools"
+          export BACKUP_DIR="$WORK_DIR/backup"
+
+          source scripts/core/logging.sh
+          source scripts/core/tools.sh
+          source scripts/core/jar_ops.sh
+          source scripts/core/manifest.sh
+          source scripts/core/nfr.sh
+
+          init_env
+          ensure_apktool || exit 1
+          ensure_nfr_assets "${NFR_ZIP_OVERRIDE:-}" || exit 1
+
+          # Resolve Android version & API level (auto-detect from DEX markers if auto)
+          ANDROID_VER="$ANDROID_IN"
+          API_LEVEL=""
+          if [ "$ANDROID_VER" = "auto" ]; then
+            detected=$(python3 - "$WORK_DIR" <<'PY'
+          import sys, zipfile
+          from pathlib import Path
+          work = Path(sys.argv[1])
+          markers = (
+              (b"CINNAMON_BUN", "17", "37"),
+              (b"BAKLAVA", "16", "36"),
+              (b"VANILLA_ICE_CREAM", "15", "35"),
+              (b"UPSIDE_DOWN_CAKE", "14", "34"),
+              (b"TIRAMISU", "13", "33"),
+              (b"S_V2", "12", "32"),
+          )
+          for name in ("framework.jar", "services.jar", "miui-services.jar", "miui-framework.jar"):
+              p = work / name
+              if not p.is_file():
+                  continue
+              with zipfile.ZipFile(p, "r") as z:
+                  for dn in [n for n in z.namelist() if n.startswith("classes") and n.endswith(".dex")]:
+                      data = z.read(dn)
+                      for marker, aver, api in markers:
+                          if marker in data:
+                              print(f"{aver} {api}")
+                              raise SystemExit(0)
+          raise SystemExit(1)
+          PY
+            ) || { err "Could not auto-detect Android version from JARs"; exit 1; }
+            ANDROID_VER="${detected%% *}"
+            API_LEVEL="${detected##* }"
+            log "✓ Auto-detected Android ${ANDROID_VER} (API ${API_LEVEL})"
+          else
+            case "$ANDROID_VER" in
+              15) API_LEVEL="35" ;;
+              16) API_LEVEL="36" ;;
+              17) API_LEVEL="37" ;;
+              *) err "Unsupported Android version for NFR: $ANDROID_VER"; exit 1 ;;
+            esac
+          fi
+
+          # 1. Run optional repo patches first via patcher.sh --no-module
+          #    (Never pass --disable-secure-flag or --kaorios here so NFR stays the single owner)
+          EXTRA_ARGS=()
+          FEATURES_CSV="nativeforgerom_v1.0"
+          CN_FCM_FLAG=0
+
+          [ "$OPT_SECURE" = "true" ] && FEATURES_CSV="${FEATURES_CSV},nfr_disable_secure_flag"
+          if [ "$OPT_SIG" = "true" ]; then
+            EXTRA_ARGS+=(--disable-signature-verification)
+            FEATURES_CSV="${FEATURES_CSV},disable_signature_verification"
+          fi
+          if [ "$OPT_THEME" = "true" ] && { [ -f "$WORK_DIR/miui-framework.jar" ] || [ -f "$WORK_DIR/miui-services.jar" ]; }; then
+            EXTRA_ARGS+=(--fix-theme-reset)
+            FEATURES_CSV="${FEATURES_CSV},fix_theme_reset"
+          fi
+          if [ "$ROM_REGION" = "cn" ] && [ "$CN_MODE" != "off" ] && { [ -f "$WORK_DIR/miui-services.jar" ] || [ -f "$WORK_DIR/PowerKeeper.apk" ]; }; then
+            EXTRA_ARGS+=(--cn-notification-fix --cn-notification-mode "$CN_MODE")
+            FEATURES_CSV="${FEATURES_CSV},cn_notification_fix_${CN_MODE}"
+            CN_FCM_FLAG=1
+            [ -f "$WORK_DIR/PowerKeeper.apk" ] && FEATURES_CSV="${FEATURES_CSV},powerkeeper_notif_fix"
+          fi
+
+          if [ ${#EXTRA_ARGS[@]} -gt 0 ]; then
+            log "Running companion repo patches first (${EXTRA_ARGS[*]})..."
+            ./patcher.sh \
+              --android "$ANDROID_VER" \
+              --api "$API_LEVEL" \
+              --rom-region "$ROM_REGION" \
+              --device "$DEVICE_CODENAME" \
+              --version "$ROM_VERSION" \
+              --work-dir "$WORK_DIR" \
+              --kaorios none \
+              --no-module \
+              "${EXTRA_ARGS[@]}" | tee "$WORK_DIR/repo_patches.log"
+          fi
+
+          # 2. Apply NFR patches to framework.jar (on top of framework_patched.jar if produced above)
+          IN_FW="$WORK_DIR/framework_patched.jar"
+          [ ! -f "$IN_FW" ] && IN_FW="$WORK_DIR/framework.jar"
+          FW_DIR=$(decompile_jar "$IN_FW")
+          [ "$ANDROID_VER" = "15" ] && python3 scripts/patches/invoke_custom_a15.py --dir "$FW_DIR"
+          python3 scripts/patches/nfr_patcher.py --target framework --dir "$FW_DIR" --api "$API_LEVEL"
+          OUT_FW=$(recompile_jar "$IN_FW")
+          [ "$OUT_FW" != "$WORK_DIR/framework_patched.jar" ] && mv -f "$OUT_FW" "$WORK_DIR/framework_patched.jar"
+          rm -rf "$FW_DIR"
+          python3 scripts/patches/nfr_patcher.py --target inject-dex \
+            --jar "$WORK_DIR/framework_patched.jar" \
+            --dex "$NFR_FILES_DIR/classesNative.dex"
+
+          # 3. Apply NFR patches to services.jar (on top of services_patched.jar if produced above)
+          IN_SV="$WORK_DIR/services_patched.jar"
+          [ ! -f "$IN_SV" ] && IN_SV="$WORK_DIR/services.jar"
+          SV_DIR=$(decompile_jar "$IN_SV")
+          [ "$ANDROID_VER" = "15" ] && python3 scripts/patches/invoke_custom_a15.py --dir "$SV_DIR"
+          NFR_SV_ARGS=(--target services --dir "$SV_DIR")
+          [ "$OPT_SECURE" = "true" ] && NFR_SV_ARGS+=(--disable-secure-flag)
+          python3 scripts/patches/nfr_patcher.py "${NFR_SV_ARGS[@]}"
+          OUT_SV=$(recompile_jar "$IN_SV")
+          [ "$OUT_SV" != "$WORK_DIR/services_patched.jar" ] && mv -f "$OUT_SV" "$WORK_DIR/services_patched.jar"
+          rm -rf "$SV_DIR"
+
+          # 4. Generate build manifest & package outputs
+          generate_manifest "$DEVICE_CODENAME" "$ROM_VERSION" "$ANDROID_VER" "$API_LEVEL" "$FEATURES_CSV" "$WORKFLOW_RUN_ID" "$WORKFLOW_URL"
+          if [ "$OUTPUT_MODE" = "inside_rom" ] || [ "$OUTPUT_MODE" = "both" ]; then
+            export_nfr_inside_rom
+            (cd "$WORK_DIR/nfr_inside_rom" && zip -q -r -X "$WORK_DIR/NativeForgeRom-InsideROM-A${ANDROID_VER}-${DEVICE_CODENAME}.zip" .)
+          fi
+          if [ "$OUTPUT_MODE" = "root_module" ] || [ "$OUTPUT_MODE" = "both" ]; then
+            MOD_ZIP=$(package_nfr_module "$ANDROID_VER" "$API_LEVEL" "$DEVICE_CODENAME" "$ROM_VERSION" "$FEATURES_CSV" "$CN_FCM_FLAG" | tail -n 1)
+            update_manifest_with_zip_checksum "$MOD_ZIP"
+          fi
+
+          {
+            echo "ANDROID_VER=$ANDROID_VER"
+            echo "API_LEVEL=$API_LEVEL"
+            echo "FEATURES_CSV=$FEATURES_CSV"
+          } >> "$GITHUB_ENV"
+
+      - name: Upload NFR Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nfr-a${{ env.ANDROID_VER }}-${{ inputs.rom_region }}-${{ inputs.device_codename }}-${{ github.run_id }}
+          path: |
+            work/NativeForgeRom-*.zip
+            work/*_patched.jar
+            work/*_patched.apk
+            work/build-manifest.json
+            work/repo_patches.log
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: nfr-a${{ env.ANDROID_VER }}-${{ github.run_id }}
+          name: "NFR Android ${{ env.ANDROID_VER }} (${{ inputs.rom_region }}) | ${{ inputs.device_codename }} | ${{ inputs.rom_version }}"
+          files: |
+            work/NativeForgeRom-*.zip
+            work/build-manifest.json
+          body: |
+            **NativeForgeRom (NFR) Patcher — HyperOS A15+**
+            - **Android / API:** `${{ env.ANDROID_VER }}` / `${{ env.API_LEVEL }}`
+            - **ROM Region:** `${{ inputs.rom_region }}`
+            - **Device:** `${{ inputs.device_codename }}`
+            - **ROM Version:** `${{ inputs.rom_version }}`
+            - **Output Mode:** `${{ inputs.output_mode }}`
+            - **Features:** `${{ env.FEATURES_CSV }}`
+            - **Workflow:** https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+            > **Attribution:**
+            > - NativeForgeRom — developed by **Ahmad Wael**: https://github.com/ahmadwael/NativeForgeRom
+            > - Based on FrameworkForgePatcher — created by **Jefino9488**: https://github.com/Jefino9488/FrameworkForgePatcher
+            > - Fallback assets mirror: https://github.com/${{ github.repository }}/releases/tag/NFR
+            > - Note: Inside-ROM `Settings.apk` patching & `sepolicy_patch.sh` require ARM64 Android (`warsc`/`magiskpolicy`); use the included `NFR-Manager.apk` (root) or Root Module ZIP.

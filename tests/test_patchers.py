@@ -2331,6 +2331,219 @@ class TestXiaomiOSPatchers(unittest.TestCase):
             # Idempotent in standard mode
             self.assertEqual(cn_notification_fix.patch_miui_services(ms_std, mode="standard"), 0)
 
+    def test_nfr_patcher_and_workflow(self):
+        import importlib.util
+        import re
+
+        nfr_spec = importlib.util.spec_from_file_location(
+            "nfr_patcher", ROOT / "scripts" / "patches" / "nfr_patcher.py"
+        )
+        nfr_mod = importlib.util.module_from_spec(nfr_spec)
+        assert nfr_spec.loader is not None
+        nfr_spec.loader.exec_module(nfr_mod)
+
+        # 1. Validate nfr.yml workflow_dispatch inputs (<= 25, unique, all referenced exist)
+        wf = ROOT / ".github" / "workflows" / "nfr.yml"
+        wf_text = wf.read_text(encoding="utf-8")
+        lines = wf_text.splitlines()
+        in_inputs = False
+        declared = []
+        for line in lines:
+            if line == "    inputs:":
+                in_inputs = True
+                continue
+            if in_inputs:
+                if line.startswith("jobs:"):
+                    break
+                m = re.match(r"^      ([a-zA-Z0-9_-]+):$", line)
+                if m:
+                    declared.append(m.group(1))
+        self.assertEqual(len(declared), len(set(declared)))
+        self.assertLessEqual(len(declared), 25)
+        self.assertEqual(set(re.findall(r"inputs\.([a-zA-Z0-9_-]+)", wf_text)) - set(declared), set())
+
+        # 2. Validate scripts/core/nfr.sh references NFR fallback release and pinned SHA-256
+        nfr_sh = (ROOT / "scripts" / "core" / "nfr.sh").read_text(encoding="utf-8")
+        self.assertIn("strong568/XiaomiOS_FrameworkPatcher/releases/download/NFR", nfr_sh)
+        self.assertIn("ab70e9eeb471b769ff03b02de434c72ef620ce17144f7e59c72830a7ecf2059b", nfr_sh)
+
+        # 3. Test framework/services smali patching, A17 Build definalize, idempotency, and DEX injection
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            fw = t / "fw"
+            (fw / "smali" / "android" / "app").mkdir(parents=True)
+            (fw / "smali" / "android" / "os").mkdir(parents=True)
+            (fw / "smali" / "android" / "security" / "keystore2").mkdir(parents=True)
+
+            (fw / "smali" / "android" / "app" / "ActivityThread.smali").write_text(
+                """.class public Landroid/app/ActivityThread;
+.method private handleBindApplication(Landroid/app/ActivityThread$AppBindData;)V
+    .locals 2
+    iput-object p1, p0, Landroid/app/ActivityThread;->mBoundApplication:Landroid/app/ActivityThread$AppBindData;
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+            (fw / "smali" / "android" / "app" / "ApplicationPackageManager.smali").write_text(
+                """.class public Landroid/app/ApplicationPackageManager;
+.method public hasSystemFeature(Ljava/lang/String;I)Z
+    .locals 0
+    const/4 v0, 0x0
+    return v0
+.end method
+""",
+                encoding="utf-8",
+            )
+            (fw / "smali" / "android" / "os" / "SystemProperties.smali").write_text(
+                """.class public Landroid/os/SystemProperties;
+.method public static get(Ljava/lang/String;)Ljava/lang/String;
+    .locals 0
+    const/4 v0, 0x0
+    return-object v0
+.end method
+.method public static get(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+    .locals 0
+    return-object p1
+.end method
+.method public static getBoolean(Ljava/lang/String;Z)Z
+    .locals 0
+    return p1
+.end method
+.method public static getInt(Ljava/lang/String;I)I
+    .locals 0
+    return p1
+.end method
+""",
+                encoding="utf-8",
+            )
+            (fw / "smali" / "android" / "security" / "keystore2" / "AndroidKeyStoreKeyPairGeneratorSpi.smali").write_text(
+                """.class public Landroid/security/keystore2/AndroidKeyStoreKeyPairGeneratorSpi;
+.method public generateKeyPair()Ljava/security/KeyPair;
+    .locals 0
+    const/4 v0, 0x0
+    return-object v0
+.end method
+""",
+                encoding="utf-8",
+            )
+            (fw / "smali" / "android" / "security" / "keystore2" / "AndroidKeyStoreSpi.smali").write_text(
+                """.class public Landroid/security/keystore2/AndroidKeyStoreSpi;
+.method public engineGetCertificateChain(Ljava/lang/String;)[Ljava/security/cert/Certificate;
+    .locals 4
+    aput-object v0, v2, v3
+    aput-object v1, v2, v3
+    return-object v2
+.end method
+.method public engineGetCertificate(Ljava/lang/String;)Ljava/security/cert/Certificate;
+    .locals 1
+    const/4 v0, 0x0
+    return-object v0
+.end method
+""",
+                encoding="utf-8",
+            )
+            (fw / "smali" / "android" / "os" / "Build.smali").write_text(
+                """.class public Landroid/os/Build;
+.field public static final whitelist MODEL:Ljava/lang/String; = "stock"
+.field public static final whitelist TIME:J = 0x123L
+.field public static final blacklist MODEL_FOR_ATTESTATION:Ljava/lang/String; = "att"
+""",
+                encoding="utf-8",
+            )
+            (fw / "smali" / "android" / "os" / "Build$VERSION.smali").write_text(
+                """.class public Landroid/os/Build$VERSION;
+.field public static final blacklist DEVICE_INITIAL_SDK_INT:I = 0x23
+.field public static final whitelist SECURITY_PATCH:Ljava/lang/String; = "2026-01-01"
+""",
+                encoding="utf-8",
+            )
+
+            self.assertEqual(nfr_mod.patch_framework(fw, api_level=37), 14)
+            self.assertIn("NativeForgeHook;->init", (fw / "smali" / "android" / "app" / "ActivityThread.smali").read_text())
+            self.assertIn("buildCertificateChainWhenRequired", (fw / "smali" / "android" / "security" / "keystore2" / "AndroidKeyStoreSpi.smali").read_text())
+            build_text = (fw / "smali" / "android" / "os" / "Build.smali").read_text()
+            self.assertIn(".field public static whitelist MODEL:Ljava/lang/String; = null", build_text)
+            self.assertIn(".field public static whitelist TIME:J = 0x0L", build_text)
+            ver_text = (fw / "smali" / "android" / "os" / "Build$VERSION.smali").read_text()
+            self.assertIn(".field public static blacklist DEVICE_INITIAL_SDK_INT:I = 0x23", ver_text)
+            # Idempotency
+            self.assertEqual(nfr_mod.patch_framework(fw, api_level=37), 0)
+
+            sv = t / "sv"
+            (sv / "smali" / "com" / "android" / "server" / "pm").mkdir(parents=True)
+            (sv / "smali" / "com" / "android" / "server" / "devicepolicy").mkdir(parents=True)
+            (sv / "smali" / "com" / "android" / "server" / "wm").mkdir(parents=True)
+            (sv / "smali" / "com" / "android" / "server" / "pm" / "ComputerEngine.smali").write_text(
+                """.class public Lcom/android/server/pm/ComputerEngine;
+.method public shouldFilterApplication(Lcom/android/server/pm/pkg/PackageStateInternal;ILandroid/content/ComponentName;IIZZ)Z
+    .locals 5
+    invoke-virtual {v0, v1, v2}, Lcom/android/server/pm/ComputerEngine;->isCallerSameApp(Ljava/lang/String;I)Z
+    move-result v3
+    if-eqz v3, :cond_x
+    return v3
+    :cond_x
+    const/4 v0, 0x0
+    return v0
+.end method
+""",
+                encoding="utf-8",
+            )
+            (sv / "smali" / "com" / "android" / "server" / "devicepolicy" / "DevicePolicyCacheImpl.smali").write_text(
+                """.class public Lcom/android/server/devicepolicy/DevicePolicyCacheImpl;
+.method public isScreenCaptureAllowed(I)Z
+    .locals 0
+    const/4 v0, 0x1
+    return v0
+.end method
+""",
+                encoding="utf-8",
+            )
+            (sv / "smali" / "com" / "android" / "server" / "wm" / "WindowManagerService.smali").write_text(
+                """.class public Lcom/android/server/wm/WindowManagerService;
+.method public captureDisplay(I)V
+    .locals 2
+    invoke-interface {v0, v1, p1}, Lcom/android/server/wm/WindowManagerServiceStub;->notAllowCaptureDisplay(Lcom/android/server/wm/RootWindowContainer;I)Z
+    move-result v0
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+            (sv / "smali" / "com" / "android" / "server" / "wm" / "WindowState.smali").write_text(
+                """.class public Lcom/android/server/wm/WindowState;
+.method isSecureLocked()Z
+    .locals 0
+    const/4 v0, 0x0
+    return v0
+.end method
+.method setSecureLocked(Z)V
+    .locals 0
+    return-void
+.end method
+""",
+                encoding="utf-8",
+            )
+
+            self.assertEqual(nfr_mod.patch_services(sv, disable_secure_flag=True), 5)
+            self.assertIn("shouldHideApp", (sv / "smali" / "com" / "android" / "server" / "pm" / "ComputerEngine.smali").read_text())
+            self.assertIn("cond_nfr_cap", (sv / "smali" / "com" / "android" / "server" / "wm" / "WindowManagerService.smali").read_text())
+            # Idempotency
+            self.assertEqual(nfr_mod.patch_services(sv, disable_secure_flag=True), 0)
+
+            # DEX injection appends as classes3.dex and is idempotent
+            jar = t / "framework.jar"
+            with zipfile.ZipFile(jar, "w") as zf:
+                zf.writestr("classes.dex", b"dex\n039\x00orig1")
+                zf.writestr("classes2.dex", b"dex\n039\x00orig2")
+            dex = t / "classesNative.dex"
+            dex.write_bytes(b"dex\n039\x00native")
+            self.assertEqual(nfr_mod.inject_new_dex(jar, dex), "classes3.dex")
+            self.assertEqual(nfr_mod.inject_new_dex(jar, dex), "classes3.dex")
+            with zipfile.ZipFile(jar, "r") as zf:
+                self.assertEqual(zf.namelist(), ["classes.dex", "classes2.dex", "classes3.dex"])
+                self.assertEqual(zf.read("classes3.dex"), b"dex\n039\x00native")
+
 
 if __name__ == "__main__":
     unittest.main()
