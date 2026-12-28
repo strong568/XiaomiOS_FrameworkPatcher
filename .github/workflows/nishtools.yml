@@ -79,6 +79,11 @@ on:
           - 'patch_jars(hyperos_a15_16_17).py'
           - 'patch_jars(hyperos_a15).py'
           - 'patch_jars(hyperos_a13+).py'
+      use_autosync_pifmanager:
+        description: 'Dùng PifManager.apk tích hợp tự tải ngầm Keybox.xml + Pif-props.json lúc boot (khuyên BẬT)'
+        required: false
+        default: true
+        type: boolean
       strip_adb_override:
         description: 'Bỏ apply_usbdebug / stop adbd trong pif_init_props để tránh mất ADB khi boot (khuyên BẬT)'
         required: false
@@ -116,6 +121,13 @@ jobs:
           ref: ${{ inputs.nishtools_ref }}
           path: nishtools
 
+      - name: Checkout local NishTools overlays (auto-sync PifManager.apk)
+        if: ${{ inputs.use_autosync_pifmanager != false }}
+        uses: actions/checkout@v4
+        with:
+          path: self_repo
+          sparse-checkout: templates/nishtools
+
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
@@ -143,6 +155,7 @@ jobs:
       - name: Verify patcher script, prebuilts & apply safe HyperOS guards
         env:
           PATCHER_SCRIPT: ${{ inputs.patcher_script }}
+          USE_AUTOSYNC_APK: ${{ inputs.use_autosync_pifmanager }}
           STRIP_ADB: ${{ inputs.strip_adb_override }}
           STRIP_WATCH: ${{ inputs.strip_watch_daemon }}
         run: |
@@ -155,6 +168,23 @@ jobs:
           if [[ "$PATCHER_SCRIPT" != "patch_jars.py" ]]; then
             echo "→ Dùng script vá thay thế: $PATCHER_SCRIPT (copy đè nishtools/scripts/patch_jars.py)"
             cp -f "$SRC_SCRIPT" "nishtools/scripts/patch_jars.py"
+          fi
+
+          # Replace PifManager.apk with local auto-sync build when enabled
+          AUTOSYNC_APK="self_repo/templates/nishtools/PifManager.apk"
+          if [[ "$USE_AUTOSYNC_APK" == "true" ]]; then
+            if [[ ! -s "$AUTOSYNC_APK" ]]; then
+              echo "::error::Thiếu file auto-sync APK: $AUTOSYNC_APK"
+              exit 1
+            fi
+            EXPECTED_SHA="9a0ab369952fa620ddf48535f03ea83508c1393ff010be261119ca5c99ec7ce8"
+            ACTUAL_SHA="$(sha256sum "$AUTOSYNC_APK" | awk '{print $1}')"
+            if [[ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]]; then
+              echo "::error::SHA-256 mismatch for PifManager.apk ($ACTUAL_SHA != $EXPECTED_SHA)"
+              exit 1
+            fi
+            cp -f "$AUTOSYNC_APK" "nishtools/prebuilt/system/priv-app/PifManager/PifManager.apk"
+            echo "✓ Đã thay bằng PifManager.apk auto-sync (Keybox.xml + Pif-props.json lúc boot)"
           fi
 
           # Verify all NishTools prebuilt resources exist
@@ -352,6 +382,7 @@ jobs:
           LABEL: ${{ steps.build.outputs.label }}
           API_LVL: ${{ steps.build.outputs.api }}
           PATCHER_SCRIPT: ${{ inputs.patcher_script }}
+          USE_AUTOSYNC_APK: ${{ inputs.use_autosync_pifmanager }}
           STRIP_ADB: ${{ inputs.strip_adb_override }}
           STRIP_WATCH: ${{ inputs.strip_watch_daemon }}
           NISH_REF: ${{ inputs.nishtools_ref }}
@@ -363,6 +394,7 @@ jobs:
             echo ""
             echo "- **Source:** \`strong568/NishTools@${NISH_REF}\`"
             echo "- **Patcher script:** \`${PATCHER_SCRIPT}\`"
+            echo "- **Auto-sync PifManager.apk (boot Keybox.xml + Pif-props.json):** \`${USE_AUTOSYNC_APK}\`"
             echo "- **Strip ADB override (\`stop adbd\`):** \`${STRIP_ADB}\`"
             echo "- **Strip watch daemon (\`inotifyd\`):** \`${STRIP_WATCH}\`"
             echo "- **SELinux patched:** $(test -f work_in/plat_sepolicy.cil && echo 'yes (`plat_sepolicy.cil` + `plat_file_contexts` + `plat_sepolicy_and_mapping.sha256`)' || echo 'no')"
