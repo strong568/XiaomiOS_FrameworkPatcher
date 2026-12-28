@@ -3,8 +3,10 @@
 # Patch vendor_boot.img header cmdline safely & idempotently using official magiskboot.
 # Selected & hardened from remove_avb-ngz0pb.sh (fixes unanchored 'bootconfig' sed replacement).
 
-MAGISK_APK_URL="${MAGISK_APK_URL:-https://github.com/topjohnwu/Magisk/releases/download/v31.1/Magisk-v31.1.apk}"
-MAGISK_APK_SHA256="89cefac0a318afa39fb3880c45c87b036c05bc1ebf02a7a715b7f8d7c26ac6e7"
+MAGISK_APK_NAME="Magisk-v31.1.apk"
+MAGISK_APK_URL="${MAGISK_APK_URL:-https://github.com/topjohnwu/Magisk/releases/download/v31.1/${MAGISK_APK_NAME}}"
+MAGISK_APK_FALLBACK_URL="${MAGISK_APK_FALLBACK_URL:-https://github.com/strong568/XiaomiOS_FrameworkPatcher/releases/download/materials/${MAGISK_APK_NAME}}"
+MAGISK_APK_SHA256="${MAGISK_APK_SHA256:-89cefac0a318afa39fb3880c45c87b036c05bc1ebf02a7a715b7f8d7c26ac6e7}"
 
 VENDOR_BOOT_DEFAULT_CMDLINE="androidboot.flash.locked=1 androidboot.verifiedbootstate=green androidboot.vbmeta.device_state=locked"
 
@@ -17,6 +19,29 @@ _vb_sha256() {
     else
         python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$f"
     fi
+}
+
+_vb_download_verified() {
+    local url="$1"
+    local expected_sha="$2"
+    local dest="$3"
+    local tmp="${dest}.part"
+
+    rm -f "$tmp"
+    if ! curl -fsSL -L -o "$tmp" "$url" || [ ! -s "$tmp" ]; then
+        rm -f "$tmp"
+        warn "Failed to download ${MAGISK_APK_NAME} from $url"
+        return 1
+    fi
+    local got_sha
+    got_sha=$(_vb_sha256 "$tmp")
+    if [ "$got_sha" != "$expected_sha" ]; then
+        rm -f "$tmp"
+        warn "SHA-256 mismatch for ${MAGISK_APK_NAME} from $url (expected ${expected_sha}, got ${got_sha})"
+        return 1
+    fi
+    mv -f "$tmp" "$dest"
+    return 0
 }
 
 ensure_magiskboot() {
@@ -49,18 +74,21 @@ ensure_magiskboot() {
     esac
 
     local tmp_apk="${tools_dir}/.magisk_v31.1.apk"
+    local ok=0
     rm -f "$tmp_apk"
     log "Downloading magiskboot (from official topjohnwu/Magisk v31.1)..."
-    curl -fsSL -L -o "$tmp_apk" "$MAGISK_APK_URL" || {
-        rm -f "$tmp_apk"
-        err "Failed to download Magisk APK from $MAGISK_APK_URL"
-        return 1
-    }
-    local got_sha
-    got_sha=$(_vb_sha256 "$tmp_apk")
-    if [ "$got_sha" != "$MAGISK_APK_SHA256" ]; then
-        rm -f "$tmp_apk"
-        err "SHA-256 mismatch for Magisk APK! Expected ${MAGISK_APK_SHA256}, got ${got_sha}"
+    if _vb_download_verified "$MAGISK_APK_URL" "$MAGISK_APK_SHA256" "$tmp_apk"; then
+        ok=1
+    elif [ -n "$MAGISK_APK_FALLBACK_URL" ] && [ "$MAGISK_APK_FALLBACK_URL" != "$MAGISK_APK_URL" ]; then
+        log "Trying fallback mirror for ${MAGISK_APK_NAME} (release materials)..."
+        if _vb_download_verified "$MAGISK_APK_FALLBACK_URL" "$MAGISK_APK_SHA256" "$tmp_apk"; then
+            log "✓ Verified ${MAGISK_APK_NAME} from fallback mirror (${MAGISK_APK_SHA256:0:12}...)"
+            ok=1
+        fi
+    fi
+
+    if [ "$ok" -eq 0 ]; then
+        err "Failed to obtain verified ${MAGISK_APK_NAME} from primary or fallback mirror"
         return 1
     fi
 
@@ -72,7 +100,7 @@ ensure_magiskboot() {
     rm -f "$tmp_apk"
     chmod +x "$cached"
     MAGISKBOOT_BIN="$cached"
-    log "✓ Extracted magiskboot (${got_sha:0:12}...)"
+    log "✓ Extracted magiskboot (${MAGISK_APK_SHA256:0:12}...)"
     return 0
 }
 
