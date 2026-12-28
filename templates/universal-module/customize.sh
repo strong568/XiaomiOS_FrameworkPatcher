@@ -35,7 +35,8 @@ done
 
 for apk in \
   "$MODPATH/system/system_ext/priv-app/MiuiSystemUI/MiuiSystemUI.apk" \
-  "$MODPATH/system/system_ext/priv-app/MiuiSystemUIPlugin/MiuiSystemUIPlugin.apk"; do
+  "$MODPATH/system/system_ext/priv-app/MiuiSystemUIPlugin/MiuiSystemUIPlugin.apk" \
+  "$MODPATH/system/product/priv-app/LunarisDolby/LunarisDolby.apk"; do
   [ -f "$apk" ] || continue
   sz=$(stat -c %s "$apk" 2>/dev/null || wc -c < "$apk" 2>/dev/null || echo 0)
   if [ -z "$sz" ] || [ "$sz" -eq 0 ]; then
@@ -51,9 +52,9 @@ for df in "$MODPATH/system/product/etc/device_features"/*.xml "$MODPATH/system/v
 done
 
 if [ "$JAR_COUNT" -eq 0 ] && [ "$APK_COUNT" -eq 0 ] && [ "$FPS_COUNT" -eq 0 ]; then
-  fail_install "❌ ERROR: No patched framework JARs, SystemUI APKs, or device_features XML found in module."
+  fail_install "❌ ERROR: No patched framework JARs, SystemUI/Dolby APKs, or device_features XML found in module."
 fi
-ui_print "✓ Verified $JAR_COUNT patched JAR(s), $APK_COUNT patched SystemUI APK(s), $FPS_COUNT device_features XML(s)"
+ui_print "✓ Verified $JAR_COUNT patched JAR(s), $APK_COUNT APK(s), $FPS_COUNT device_features XML(s)"
 
 # Auto-match real MiuiSystemUIPlugin partition & directory casing on target device
 PLUGIN_SRC="$MODPATH/system/system_ext/priv-app/MiuiSystemUIPlugin/MiuiSystemUIPlugin.apk"
@@ -141,6 +142,8 @@ for _dir in \
   "$MODPATH/system/product/priv-app" \
   "$MODPATH/system/product/app" \
   "$MODPATH/system/product/etc/device_features" \
+  "$MODPATH/system/product/etc/permissions" \
+  "$MODPATH/system/product/etc/sysconfig" \
   "$MODPATH/system/vendor/etc/device_features"; do
   if [ -d "$_dir" ]; then
     set_perm_recursive "$_dir" 0 0 0755 0644

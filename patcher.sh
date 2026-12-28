@@ -59,6 +59,8 @@ Feature Flags:
   --hyperos4-systemui-mods          HyperOS 4 MiuiSystemUI.apk mods (HeaderWeather, DualSignal, NotifAppIcon, mi17 privacy/focus, DataUsage, IME bottom)
   --systemui-plugin-mode <mode>     MiuiSystemUIPlugin.apk mod: none (default), auto (NothingPlugin on HyperOS 3+/A15+, else header_bar), nothing_freestyle (HyperOS 3/3.1/4, A15+), or header_bar (A13+ Clock+Weather+↻/⏻/⚙)
   --nothing-plugin-zip <path|url>   Optional override path/URL for NothingPlugin_FreeStyle_1.0.zip (default: pinned Drive URL + SHA-256)
+  --lunaris-dolby                   Bundle LunarisDolby (ProjectZK, A13+ / API 33+, requires vendor Dolby HAL UUID 9d4921da-8225-4f29-aefa-39537a04bcaa)
+  --lunaris-dolby-zip <path|url>    Optional override path/URL for LunarisDolby_ProjectZK.zip (default: pinned Drive URL + SHA-256)
   --allow-all-rotations             Enable 360°/180° screen rotation via Settings.System allow_all_rotations (framework + services)
   --auto-brightness-min             Configure minimum auto-brightness floor via auto_brightnes_min_value (services + auto SettingsHelper)
   --add-fps-90-1                    Add 90 and 1 Hz refresh rates into fpsList (120, 90, 1, 60) — requires --device-features <xml>
@@ -130,7 +132,7 @@ main() {
     local fw_jar="" sv_jar="" miui_sv_jar="" miui_fw_jar="" sysui_apk="" plugin_apk="" device_features_xml=""
 
     local f_sig=0 f_kaorios_109=0 f_kaorios_2062=0 f_kaorios_2064=0 f_cn_notif=0 f_no_cn_notif=0
-    local f_theme_reset=0 f_epm=0 f_h4_sysui=0 f_rotations=0 f_abm=0 f_fps_90_1=0 f_disable_ota=1 f_disable_ota_explicit=0 f_settings_helper=0 f_secure=0 f_gboard=0 f_fakegapps=0
+    local f_theme_reset=0 f_epm=0 f_h4_sysui=0 f_rotations=0 f_abm=0 f_fps_90_1=0 f_disable_ota=1 f_disable_ota_explicit=0 f_settings_helper=0 f_secure=0 f_gboard=0 f_fakegapps=0 f_lunaris_dolby=0
     local cn_notif_mode="fcm_surgical"
     local plugin_mode="none"
     local build_module=1
@@ -189,6 +191,8 @@ main() {
                 esac
                 ;;
             --nothing-plugin-zip) shift; export NOTHING_PLUGIN_ZIP="${1:-}" ;;
+            --lunaris-dolby) f_lunaris_dolby=1 ;;
+            --lunaris-dolby-zip) shift; export LUNARIS_DOLBY_ZIP="${1:-}" ;;
             --allow-all-rotations) f_rotations=1 ;;
             --auto-brightness-min|--automatic-brightness-min) f_abm=1; f_settings_helper=1 ;;
             --add-fps-90-1|--fps-90-1) f_fps_90_1=1 ;;
@@ -227,8 +231,8 @@ main() {
         f_cn_notif=0
     fi
 
-    if [ $f_sig -eq 0 ] && [ $f_kaorios_109 -eq 0 ] && [ $f_kaorios_2062 -eq 0 ] && [ $f_kaorios_2064 -eq 0 ] && [ $f_cn_notif -eq 0 ] && [ $f_theme_reset -eq 0 ] && [ $f_epm -eq 0 ] && [ $f_h4_sysui -eq 0 ] && [ "$plugin_mode" = "none" ] && [ $f_rotations -eq 0 ] && [ $f_abm -eq 0 ] && [ $f_fps_90_1 -eq 0 ] && [ $f_disable_ota_explicit -eq 0 ] && [ -z "$device_features_xml" ] && [ $f_settings_helper -eq 0 ] && [ $f_secure -eq 0 ] && [ $f_gboard -eq 0 ] && [ $f_fakegapps -eq 0 ]; then
-        err "No features selected. Pass at least one feature flag (e.g. --disable-signature-verification, --kaorios 2.0.6.2, --kaorios 2.0.6.4, --kaorios 1.0.9, --fix-theme-reset, --hyperos4-systemui-mods, --systemui-plugin-mode header_bar, --device-features <xml>, --rom-region cn)."
+    if [ $f_sig -eq 0 ] && [ $f_kaorios_109 -eq 0 ] && [ $f_kaorios_2062 -eq 0 ] && [ $f_kaorios_2064 -eq 0 ] && [ $f_cn_notif -eq 0 ] && [ $f_theme_reset -eq 0 ] && [ $f_epm -eq 0 ] && [ $f_h4_sysui -eq 0 ] && [ "$plugin_mode" = "none" ] && [ $f_lunaris_dolby -eq 0 ] && [ $f_rotations -eq 0 ] && [ $f_abm -eq 0 ] && [ $f_fps_90_1 -eq 0 ] && [ $f_disable_ota_explicit -eq 0 ] && [ -z "$device_features_xml" ] && [ $f_settings_helper -eq 0 ] && [ $f_secure -eq 0 ] && [ $f_gboard -eq 0 ] && [ $f_fakegapps -eq 0 ]; then
+        err "No features selected. Pass at least one feature flag (e.g. --disable-signature-verification, --kaorios 2.0.6.2, --kaorios 2.0.6.4, --kaorios 1.0.9, --fix-theme-reset, --hyperos4-systemui-mods, --systemui-plugin-mode header_bar, --lunaris-dolby, --device-features <xml>, --rom-region cn)."
         exit 1
     fi
 
@@ -315,6 +319,11 @@ main() {
         exit 1
     fi
 
+    if [ $f_lunaris_dolby -eq 1 ] && [ "$api_level" -lt 33 ]; then
+        err "--lunaris-dolby requires Android 13+ (API >= 33). Got API=${api_level}."
+        exit 1
+    fi
+
     if [ $f_abm -eq 1 ] && { [ ! -f "$WORK_DIR/framework.jar" ] || [ ! -f "$WORK_DIR/services.jar" ]; }; then
         err "Auto Brightness Min requires BOTH framework.jar (for SettingsHelper) and services.jar in $WORK_DIR"
         exit 1
@@ -335,6 +344,7 @@ main() {
     [ $f_epm -eq 1 ] && features_csv="${features_csv:+$features_csv,}extended_power_menu"
     [ $f_h4_sysui -eq 1 ] && features_csv="${features_csv:+$features_csv,}hyperos4_systemui_mods"
     [ "$plugin_mode" != "none" ] && features_csv="${features_csv:+$features_csv,}systemui_plugin_${plugin_mode}"
+    [ $f_lunaris_dolby -eq 1 ] && features_csv="${features_csv:+$features_csv,}lunaris_dolby"
     [ $f_rotations -eq 1 ] && features_csv="${features_csv:+$features_csv,}allow_all_rotations"
     [ $f_abm -eq 1 ] && features_csv="${features_csv:+$features_csv,}auto_brightness_min"
     [ $f_fps_90_1 -eq 1 ] && features_csv="${features_csv:+$features_csv,}add_fps_90_1"
@@ -432,6 +442,15 @@ main() {
             --apk "$WORK_DIR/MiuiSystemUIPlugin.apk" \
             --out "$WORK_DIR/MiuiSystemUIPlugin_patched.apk" \
             --apktool "${TOOLS_DIR}/apktool.jar"
+    fi
+
+    # 2d. Optional LunarisDolby (ProjectZK, Android 13+ / API >= 33)
+    if [ $f_lunaris_dolby -eq 1 ]; then
+        source "${SCRIPTS_DIR}/core/lunaris_dolby.sh"
+        install_lunaris_dolby \
+            "$api_level" \
+            "$WORK_DIR/lunaris_dolby_payload" \
+            "${LUNARIS_DOLBY_ZIP:-}" || exit $?
     fi
 
     # 3. miui-services.jar (Signature Bypass / Theme Reset Fix / Secure Flag / Gboard / or non-deferred CN Notification Fix)

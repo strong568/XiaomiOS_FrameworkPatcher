@@ -74,6 +74,18 @@ EOF
         cp "${WORK_DIR}/device_features_patched.xml" "$build_dir/system/product/etc/device_features/${df_name}"
         log "  • Bundled patched device_features/${df_name}"
     fi
+    if [ -f "${WORK_DIR}/lunaris_dolby_payload/product/priv-app/LunarisDolby/LunarisDolby.apk" ]; then
+        mkdir -p "$build_dir/system/product/priv-app/LunarisDolby" \
+                 "$build_dir/system/product/etc/permissions" \
+                 "$build_dir/system/product/etc/sysconfig"
+        cp "${WORK_DIR}/lunaris_dolby_payload/product/priv-app/LunarisDolby/LunarisDolby.apk" \
+           "$build_dir/system/product/priv-app/LunarisDolby/LunarisDolby.apk"
+        cp "${WORK_DIR}/lunaris_dolby_payload/product/etc/permissions/privapp-permissions-dolby.xml" \
+           "$build_dir/system/product/etc/permissions/privapp-permissions-dolby.xml"
+        cp "${WORK_DIR}/lunaris_dolby_payload/product/etc/sysconfig/hiddenapi-whitelist-dolby.xml" \
+           "$build_dir/system/product/etc/sysconfig/hiddenapi-whitelist-dolby.xml"
+        log "  • Bundled LunarisDolby (ProjectZK, A13+ / product/priv-app + permissions + sysconfig)"
+    fi
 
     # Remove empty framework directories so we don't mount empty dirs
     rmdir "$build_dir/system/system_ext/framework" 2>/dev/null || true

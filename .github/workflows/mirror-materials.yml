@@ -14,12 +14,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download & verify KaoriosToolbox 2.0.6.2 & Magisk v31.1 assets
+      - name: Download & verify KaoriosToolbox 2.0.6.2, Magisk v31.1 & LunarisDolby assets
         run: |
           set -euo pipefail
           source scripts/core/logging.sh
           source scripts/core/kaorios_2062.sh
           source scripts/core/vendor_boot.sh
+          source scripts/core/lunaris_dolby.sh
 
           OUT_DIR="$RUNNER_TEMP/materials_mirror"
           mkdir -p "$OUT_DIR"
@@ -39,6 +40,7 @@ jobs:
           download_and_verify "$KAORIOS_2062_LIB64_NAME" "$KAORIOS_2062_LIB64_URL" "$KAORIOS_2062_LIB64_SHA256"
           download_and_verify "$KAORIOS_2062_LIB32_NAME" "$KAORIOS_2062_LIB32_URL" "$KAORIOS_2062_LIB32_SHA256"
           download_and_verify "$MAGISK_APK_NAME"         "$MAGISK_APK_URL"         "$MAGISK_APK_SHA256"
+          download_and_verify "$LUNARIS_DOLBY_ZIP_NAME"  "$LUNARIS_DOLBY_DEFAULT_URL" "$LUNARIS_DOLBY_ZIP_SHA256"
 
           ls -lh "$OUT_DIR"
           sha256sum "$OUT_DIR"/*
@@ -61,7 +63,8 @@ jobs:
             "$OUT_DIR/kaoriostoolbox-release.1.apk" \
             "$OUT_DIR/libkaoripif-arm64-v8a.so" \
             "$OUT_DIR/libkaoripif-armeabi-v7a.so" \
-            "$OUT_DIR/Magisk-v31.1.apk"
+            "$OUT_DIR/Magisk-v31.1.apk" \
+            "$OUT_DIR/LunarisDolby_ProjectZK.zip"
 
           echo "=== Updated materials release assets ==="
           gh release view materials -R "${{ github.repository }}" --json assets \
