@@ -4,7 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       fstab_url:
-        description: 'Direct/GDrive URL to vendor/etc/fstab.* (e.g. fstab.qcom, fstab.mt6897)'
+        description: 'Direct/GDrive URL to vendor/etc/fstab.* #1 (e.g. fstab.qcom, fstab.mt6897; multiple URLs separated by space/comma also supported)'
+        required: false
+        type: string
+      fstab_url_2:
+        description: 'Optional Direct/GDrive URL to vendor/etc/fstab.* #2 (e.g. fstab.emmc, fstab.default)'
         required: false
         type: string
       fstab_remove_avb:
@@ -55,6 +59,7 @@ jobs:
       - name: Download inputs & patch
         env:
           FSTAB_URL: ${{ inputs.fstab_url }}
+          FSTAB_URL_2: ${{ inputs.fstab_url_2 }}
           FSTAB_REMOVE_AVB: ${{ inputs.fstab_remove_avb }}
           FSTAB_DFE: ${{ inputs.fstab_dfe }}
           FSTAB_FULL_RW: ${{ inputs.fstab_full_rw }}
@@ -89,30 +94,106 @@ jobs:
             fi
           }
 
-          if [ -z "$FSTAB_URL" ] && [ -z "$VB_URL" ]; then
-            echo "❌ Error: Provide at least one of fstab_url or vendor_boot_url."
+          # Download fstab preserving real filename (e.g. fstab.qcom, fstab.emmc) from GDrive / HTTP
+          download_fstab_preserve_name() {
+            local url="$1"
+            local idx="$2"
+            local tmp_dir="work/.dl_fstab_${idx}"
+            rm -rf "$tmp_dir"
+            mkdir -p "$tmp_dir"
+
+            local url_base
+            url_base=$(basename "${url%%\?*}")
+            local fallback_name="fstab.vendor"
+            [ "$idx" -gt 1 ] && fallback_name="fstab.vendor${idx}"
+            case "$url_base" in
+              fstab.*) fallback_name="$url_base" ;;
+            esac
+
+            if echo "$url" | grep -q "drive.google.com"; then
+              local fid
+              fid=$(echo "$url" | sed -n 's|.*/d/\([^/?]*\).*|\1|p')
+              if [ -n "$fid" ]; then
+                gdown -O "${tmp_dir}/" "$fid" >&2 || gdown -O "${tmp_dir}/${fallback_name}" "$fid" >&2
+              else
+                gdown -O "${tmp_dir}/" "$url" >&2 || gdown -O "${tmp_dir}/${fallback_name}" "$url" >&2
+              fi
+            else
+              if ! (cd "$tmp_dir" && curl -fsSL -L -OJ "$url" >&2); then
+                rm -f "${tmp_dir}"/*
+                curl -fsSL -L -o "${tmp_dir}/${fallback_name}" "$url" >&2
+              fi
+            fi
+
+            local dl_file
+            dl_file=$(find "$tmp_dir" -maxdepth 1 -type f | head -n 1)
+            if [ -z "$dl_file" ] || [ ! -s "$dl_file" ]; then
+              echo "❌ Error: failed to download fstab #${idx} from $url" >&2
+              exit 1
+            fi
+
+            local sz
+            sz=$(stat -c %s "$dl_file")
+            if [ "$sz" -lt 50 ]; then
+              echo "❌ Error: fstab #${idx} looks too small (${sz} bytes)" >&2
+              exit 1
+            fi
+
+            local detected_name
+            detected_name=$(basename "$dl_file")
+            local final_name="$fallback_name"
+            case "$detected_name" in
+              fstab.*) final_name="$detected_name" ;;
+            esac
+
+            # Avoid overwriting if two different URLs resolve to the same filename
+            local dest_name="$final_name"
+            local n=2
+            while [ -e "work/${dest_name}" ]; do
+              dest_name="${final_name}_${n}"
+              n=$((n + 1))
+            done
+
+            mv -f "$dl_file" "work/${dest_name}"
+            rm -rf "$tmp_dir"
+            echo "✓ Downloaded fstab #${idx}: work/${dest_name} (${sz} bytes)" >&2
+            echo "$dest_name"
+          }
+
+          # Collect all fstab URLs from fstab_url and fstab_url_2 (supports space/comma/newline delimiters)
+          FSTAB_URLS=()
+          for raw in "$FSTAB_URL" "$FSTAB_URL_2"; do
+            [ -z "$raw" ] && continue
+            while IFS= read -r token; do
+              [ -n "$token" ] && FSTAB_URLS+=("$token")
+            done < <(printf "%s\n" "$raw" | tr ',\t ' '\n\n\n')
+          done
+
+          if [ "${#FSTAB_URLS[@]}" -eq 0 ] && [ -z "$VB_URL" ]; then
+            echo "❌ Error: Provide at least one of fstab_url, fstab_url_2, or vendor_boot_url."
             exit 1
           fi
 
-          if [ -n "$FSTAB_URL" ]; then
-            FSTAB_NAME=$(basename "${FSTAB_URL%%\?*}")
-            case "$FSTAB_NAME" in
-              fstab.*) ;;
-              *) FSTAB_NAME="fstab.vendor" ;;
-            esac
-            download_file "$FSTAB_URL" "work/${FSTAB_NAME}" 50
-
-            F_ARGS=(--in "work/${FSTAB_NAME}" --out "work/${FSTAB_NAME}_patched")
+          if [ "${#FSTAB_URLS[@]}" -gt 0 ]; then
+            F_FLAGS=()
             if [ "$FSTAB_REMOVE_AVB" = "true" ]; then
-              F_ARGS+=(--remove-avb)
+              F_FLAGS+=(--remove-avb)
             else
-              F_ARGS+=(--no-remove-avb)
+              F_FLAGS+=(--no-remove-avb)
             fi
-            [ "$FSTAB_DFE" = "true" ] && F_ARGS+=(--dfe)
-            [ "$FSTAB_FULL_RW" = "true" ] && F_ARGS+=(--full-rw)
+            [ "$FSTAB_DFE" = "true" ] && F_FLAGS+=(--dfe)
+            [ "$FSTAB_FULL_RW" = "true" ] && F_FLAGS+=(--full-rw)
 
-            python3 scripts/patches/vendor_fstab.py "${F_ARGS[@]}" | tee -a work/build.log
-            diff -u "work/${FSTAB_NAME}" "work/${FSTAB_NAME}_patched" > "work/${FSTAB_NAME}_diff.txt" || true
+            idx=1
+            for f_url in "${FSTAB_URLS[@]}"; do
+              FSTAB_NAME=$(download_fstab_preserve_name "$f_url" "$idx")
+              python3 scripts/patches/vendor_fstab.py \
+                --in "work/${FSTAB_NAME}" \
+                --out "work/${FSTAB_NAME}_patched" \
+                "${F_FLAGS[@]}" | tee -a work/build.log
+              diff -u "work/${FSTAB_NAME}" "work/${FSTAB_NAME}_patched" > "work/${FSTAB_NAME}_diff.txt" || true
+              idx=$((idx + 1))
+            done
           fi
 
           if [ -n "$VB_URL" ]; then
