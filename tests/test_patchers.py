@@ -1057,6 +1057,24 @@ class TestXiaomiOSPatchers(unittest.TestCase):
             with zipfile.ZipFile(out_os4) as zf:
                 self.assertEqual(zf.read("AndroidManifest.xml"), b"os4-manifest")
 
+            # Fallback mirror test when primary URL fails (matching expected SHA-256)
+            import hashlib
+            fake_sha = hashlib.sha256(fake_zip.read_bytes()).hexdigest()
+            fb_tools = t / "fb_tools"
+            fb_out = t / "fb_out.apk"
+            r_fb = run_fn(
+                f'TOOLS_DIR="{fb_tools}" '
+                f'NOTHING_PLUGIN_ZIP_SHA256="{fake_sha}" '
+                f'NOTHING_PLUGIN_OS4_SHA256="{hashlib.sha256(os4_apk.read_bytes()).hexdigest()}" '
+                f'NOTHING_PLUGIN_URL="http://127.0.0.1:9/nonexistent" '
+                f'NOTHING_PLUGIN_FALLBACK_URL="file://{fake_zip}" '
+                f'install_nothing_plugin_freestyle "OS4.0.2.0.XPKTWXM" 37 "{fb_out}"'
+            )
+            self.assertEqual(r_fb.returncode, 0, r_fb.stdout + r_fb.stderr)
+            self.assertIn("fallback mirror", r_fb.stdout + r_fb.stderr)
+            with zipfile.ZipFile(fb_out) as zf:
+                self.assertEqual(zf.read("AndroidManifest.xml"), b"os4-manifest")
+
     def test_workflow_dispatch_inputs_valid(self):
         import re
 
