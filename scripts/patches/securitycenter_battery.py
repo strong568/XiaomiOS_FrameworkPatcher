@@ -105,6 +105,15 @@ def inject(root: Path, smali: Path) -> int:
                     out.append(XML_ROWS)
             xml.write_text("".join(out), encoding="utf-8")
             print(f"[securitycenter] xml rows added: {xml}")
+    # apktool/aapt2 chokes on invalid XML tokens in some locales
+    # (values-ug-rCN/strings.xml in MIUISecurityCenterGlobal)
+    import re as _re
+    for xml in root.rglob("strings.xml"):
+        x = xml.read_text(encoding="utf-8", errors="ignore")
+        y = _re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]", "", x)
+        if y != x:
+            xml.write_text(y, encoding="utf-8")
+            print(f"[securitycenter] sanitized {xml}")
     print("[securitycenter] battery-health injected")
     return 0
 
