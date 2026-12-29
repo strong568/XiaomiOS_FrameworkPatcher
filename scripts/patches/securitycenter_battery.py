@@ -36,12 +36,77 @@ def check(root: Path) -> int:
     if len(present) == len(MARKERS):
         print("[securitycenter] battery-health already present (HyperHT)")
         return 0
-    print(
-        "[securitycenter] battery-health missing; port the HyperHT "
-        "ChargeProtectFragment battery block for this version",
-        file=sys.stderr,
-    )
-    return 2
+    return inject(root, hits[0])
+
+
+FIELDS = """.field private mChargeFull:Lmiuix/preference/TextPreference;
+
+.field private mChargeFullDesign:Lmiuix/preference/TextPreference;
+"""
+
+METHODS = """
+.method public onCreatePreferencesPatch()V
+    .registers 3
+
+    const-string v0, "reference_battery_charge_full"
+
+    invoke-virtual {p0, v0}, Landroidx/preference/PreferenceFragmentCompat;->findPreference(Ljava/lang/CharSequence;)Landroidx/preference/Preference;
+
+    move-result-object v0
+
+    check-cast v0, Lmiuix/preference/TextPreference;
+
+    iput-object v0, p0, Lcom/miui/powercenter/nightcharge/ChargeProtectFragment;->mChargeFull:Lmiuix/preference/TextPreference;
+
+    const-string v0, "reference_battery_charge_full_design"
+
+    invoke-virtual {p0, v0}, Landroidx/preference/PreferenceFragmentCompat;->findPreference(Ljava/lang/CharSequence;)Landroidx/preference/Preference;
+
+    move-result-object v0
+
+    check-cast v0, Lmiuix/preference/TextPreference;
+
+    iput-object v0, p0, Lcom/miui/powercenter/nightcharge/ChargeProtectFragment;->mChargeFullDesign:Lmiuix/preference/TextPreference;
+
+    return-void
+.end method
+"""
+
+XML_ROWS = (
+    '        <miuix.preference.TextPreference android:title="Battery capacity (mAh)" '
+    'android:key="reference_battery_charge_full" app:clickable="false" />\n'
+    '        <miuix.preference.TextPreference android:title="Design capacity (mAh)" '
+    'android:key="reference_battery_charge_full_design" app:clickable="false" />\n'
+)
+
+
+def inject(root: Path, smali: Path) -> int:
+    text = smali.read_text(encoding="utf-8", errors="ignore")
+    if "mChargeFull" not in text:
+        text = text.replace(".field", FIELDS + "\n.field", 1)
+        text += METHODS
+        anchor = 'const-string p1, "reference_first_use_date"'
+        if anchor in text and "onCreatePreferencesPatch" not in text.split(anchor)[1][:600]:
+            text = text.replace(
+                anchor,
+                "invoke-virtual {p0}, Lcom/miui/powercenter/nightcharge/"
+                "ChargeProtectFragment;->onCreatePreferencesPatch()V\n\n    " + anchor,
+                1,
+            )
+        smali.write_text(text, encoding="utf-8")
+    for xml in root.rglob("charge_protect_preference.xml"):
+        x = xml.read_text(encoding="utf-8", errors="ignore")
+        if "reference_battery_charge_full" not in x and "reference_cycle_count" in x:
+            lines = x.splitlines(keepends=True)
+            out = []
+            for line in lines:
+                out.append(line)
+                if "reference_cycle_count" in line:
+                    out.append(XML_ROWS)
+            xml.write_text("".join(out), encoding="utf-8")
+            print(f"[securitycenter] xml rows added: {xml}")
+    print("[securitycenter] battery-health injected")
+    return 0
 
 
 def main() -> int:
