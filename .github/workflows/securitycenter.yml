@@ -33,7 +33,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p work
-          curl -L -o work/MIUISecurityCenterGlobal.apk "${{ inputs.apk_url }}"
+          curl -L -o work/input "${{ inputs.apk_url }}"
+          case "${{ inputs.apk_url }}" in
+            *.xz) xz -dkc work/input > work/MIUISecurityCenterGlobal.apk ;;
+            *.zip) unzip -p work/input "*MIUISecurityCenterGlobal.apk" > work/MIUISecurityCenterGlobal.apk ;;
+            *) mv work/input work/MIUISecurityCenterGlobal.apk ;;
+          esac
           curl -L -o work/apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.11.1/apktool_2.11.1.jar
       - name: Decompile
         run: java -jar work/apktool.jar d -f work/MIUISecurityCenterGlobal.apk -o work/out
