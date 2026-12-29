@@ -118,6 +118,12 @@ def inject(root: Path, smali: Path) -> int:
         if y != x:
             xml.write_text(y, encoding="utf-8")
             print(f"[securitycenter] sanitized {xml}")
+    for xml in root.rglob("dimens.xml"):
+        x = xml.read_text(encoding="utf-8", errors="ignore")
+        y = _re.sub(r"<dimen[^>]*>@android:dimen/[^<]*</dimen>\n?", "", x)
+        if y != x:
+            xml.write_text(y, encoding="utf-8")
+            print(f"[securitycenter] dropped private dimen refs {xml}")
     print("[securitycenter] battery-health injected")
     return 0
 
