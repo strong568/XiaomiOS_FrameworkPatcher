@@ -58,7 +58,7 @@ Feature Flags:
   --fix-theme-reset                 Fix Xiaomi MIUI/HyperOS Theme & Font Auto-Reset (miui-framework + miui-services)
   --extended-power-menu             Extended Power Menu reboot(I)V (framework + services + optional stock MiuiSystemUI.apk)
   --hyperos4-systemui-mods          HyperOS 4 MiuiSystemUI.apk mods (HeaderWeather, DualSignal, NotifAppIcon, mi17 privacy/focus, DataUsage, IME bottom)
-  --systemui-plugin-mode <mode>     MiuiSystemUIPlugin.apk mod: none (default), auto (NothingPlugin on HyperOS 3+/A15+, else header_bar), nothing_freestyle (HyperOS 3/3.1/4, A15+), or header_bar (A13+ Clock+Weather+↻/⏻/⚙)
+  --systemui-plugin-mode <mode>     MiuiSystemUIPlugin.apk mod: none (default), auto (NothingPlugin on HyperOS 3+/A15+, else header_bar), nothing_freestyle (HyperOS 3/3.1/4, A15+), hyperos4-ht (HyperHT MI17 plugin + HyperOS4 SystemUI mods), or header_bar (A13+ Clock+Weather+↻/⏻/⚙)
   --nothing-plugin-zip <path|url>   Optional override path/URL for NothingPlugin_FreeStyle_1.0.zip (default: pinned Drive URL + materials fallback + SHA-256)
   --lunaris-dolby                   Bundle LunarisDolby (ProjectZK, A13+ / API 33+, requires vendor Dolby HAL UUID 9d4921da-8225-4f29-aefa-39537a04bcaa)
   --lunaris-dolby-zip <path|url>    Optional override path/URL for LunarisDolby_ProjectZK.zip (default: pinned Drive URL + SHA-256)
@@ -190,8 +190,9 @@ main() {
                     none|off|"") plugin_mode="none" ;;
                     auto) plugin_mode="auto" ;;
                     nothing_freestyle|nothing|freestyle) plugin_mode="nothing_freestyle" ;;
+                    hyperos4-ht|hyperOS4-HT|hyperos4_ht|ht) plugin_mode="nothing_freestyle"; f_h4_sysui=1 ;;
                     header_bar|buttons_3|3buttons) plugin_mode="header_bar" ;;
-                    *) err "Unsupported --systemui-plugin-mode: ${1:-} (use none, auto, nothing_freestyle, or header_bar)"; exit 1 ;;
+                    *) err "Unsupported --systemui-plugin-mode: ${1:-} (use none, auto, nothing_freestyle, hyperos4-ht, or header_bar)"; exit 1 ;;
                 esac
                 ;;
             --nothing-plugin-zip) shift; export NOTHING_PLUGIN_ZIP="${1:-}" ;;
