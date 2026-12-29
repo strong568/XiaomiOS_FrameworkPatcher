@@ -1,0 +1,48 @@
+name: Patch MIUISecurityCenterGlobal
+
+# Dedicated workflow for MIUISecurityCenterGlobal.apk, based on the
+# HyperHT annibale OS4.0.2.0 diff vs STOCK (2026-12-29): the only
+# functional delta is battery-health info in ChargeProtectFragment
+# (charge_full / charge_full_design / cycle_count from
+# /sys/class/power_supply/battery/, shown as mAh + °C). Everything else
+# is re-obfuscation noise from rebuilding the apk.
+
+on:
+  workflow_dispatch:
+    inputs:
+      apk_url:
+        description: 'URL to stock MIUISecurityCenterGlobal.apk'
+        required: true
+        type: string
+      battery_health:
+        description: 'Add battery health (charge_full/design/cycle_count) to ChargeProtectFragment'
+        required: false
+        default: true
+        type: boolean
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Download apk + tools
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          curl -L -o work/MIUISecurityCenterGlobal.apk "${{ inputs.apk_url }}"
+          curl -L -o work/apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.11.1/apktool_2.11.1.jar
+      - name: Decompile
+        run: java -jar work/apktool.jar d -f work/MIUISecurityCenterGlobal.apk -o work/out
+      - name: Patch battery health
+        if: inputs.battery_health
+        run: python3 scripts/patches/securitycenter_battery.py --dir work/out
+      - name: Rebuild
+        run: java -jar work/apktool.jar b work/out -o work/MIUISecurityCenterGlobal-patched.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MIUISecurityCenterGlobal-patched
+          path: work/MIUISecurityCenterGlobal-patched.apk

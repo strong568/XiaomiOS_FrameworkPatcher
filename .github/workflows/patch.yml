@@ -102,7 +102,7 @@ on:
           - 'hyperos4_mods'
           - 'both'
       systemui_plugin_mode:
-        description: 'MiuiSystemUIPlugin.apk mod: none, auto (NothingPlugin on HyperOS 3+/A15+, else header_bar), nothing_freestyle (OS3/3.1/4 | A15+), or header_bar (A13+)'
+        description: 'MiuiSystemUIPlugin.apk mod: none, auto (NothingPlugin on HyperOS 3+/A15+, else header_bar), nothing_freestyle (OS3/3.1/4 | A15+), hyperos4-ht (HyperHT MI17 + HyperOS4 mods), or header_bar (A13+)'
         required: false
         default: 'none'
         type: choice
@@ -110,6 +110,7 @@ on:
           - 'none'
           - 'auto'
           - 'nothing_freestyle'
+          - 'hyperos4-ht'
           - 'header_bar'
       allow_all_rotations:
         description: 'Allow All Rotations (360°/180° rotation via Settings.System allow_all_rotations)'
