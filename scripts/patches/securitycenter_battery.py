@@ -108,6 +108,10 @@ def inject(root: Path, smali: Path) -> int:
     # apktool/aapt2 chokes on invalid XML tokens in some locales
     # (values-ug-rCN/strings.xml in MIUISecurityCenterGlobal)
     import re as _re
+    import shutil as _sh
+    for _d in root.rglob("values-ug-rCN"):
+        _sh.rmtree(_d, ignore_errors=True)
+        print(f"[securitycenter] dropped broken locale {_d}")
     for xml in root.rglob("strings.xml"):
         x = xml.read_text(encoding="utf-8", errors="ignore")
         y = _re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]", "", x)
