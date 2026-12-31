@@ -30,7 +30,14 @@ def _insert_at(lines, start, end):
     idx = start + 1
     while idx < end:
         s = lines[idx].strip()
-        if s.startswith((".registers", ".locals", ".param", ".annotation", ".end annotation")) or s == "":
+        if s.startswith(".annotation"):
+            # skip whole annotation block (value = { ... } must not receive code)
+            idx += 1
+            while idx < end and not lines[idx].strip().startswith(".end annotation"):
+                idx += 1
+            idx += 1
+            continue
+        if s.startswith((".registers", ".locals", ".param")) or s == "":
             idx += 1
             continue
         break
@@ -109,7 +116,7 @@ def patch_framework(decompile_dir: Path, pack_dir: Path) -> int:
         text = Path(ins).read_text(encoding="utf-8", errors="ignore")
         if "KiHooks;->onNewApplication" not in text:
             for sig, reg in [("newApplication(Ljava/lang/Class;Landroid/content/Context;)Landroid/app/Application;", "p1"),
-                             ("newApplication(Ljava/lang/ClassLoader;Ljava/lang/String;Landroid/content/Context;)Landroid/app/Application;", "p2")]:
+                             ("newApplication(Ljava/lang/ClassLoader;Ljava/lang/String;Landroid/content/Context;)Landroid/app/Application;", "p3")]:
                 count += _patch_method(ins, sig, f"    invoke-static {{{reg}}}, Lcom/projectki/KiHooks;->onNewApplication(Landroid/content/Context;)V")
     for rel in ("android/provider/Settings$Global.smali", "android/provider/Settings$Secure.smali"):
         f = find_smali_file(decompile_dir, rel)
