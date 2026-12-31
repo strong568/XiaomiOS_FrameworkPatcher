@@ -114,7 +114,7 @@ jobs:
           }
 
           download_file "$FW_URL" "work/framework.jar"
-          [ -n "$SV_URL" ] && download_file "$SV_URL" "work/services.jar"
+          if [ -n "$SV_URL" ]; then download_file "$SV_URL" "work/services.jar"; fi
 
       - name: Run Kiproject patcher
         env:
@@ -132,7 +132,7 @@ jobs:
             --kiproject
             --no-cn-notification-fix
           )
-          [ "$SIG_BYPASS" = "true" ] && ARGS+=(--disable-signature-verification)
+          if [ "$SIG_BYPASS" = "true" ]; then ARGS+=(--disable-signature-verification); fi
           export WORKFLOW_RUN_ID="${{ github.run_id }}"
           export WORKFLOW_URL="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           ./patcher.sh "${ARGS[@]}" | tee work/build.log
