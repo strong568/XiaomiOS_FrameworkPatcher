@@ -78,6 +78,12 @@ jobs:
           path: tools/apktool.jar
           key: xiaomios-apktool-${{ runner.os }}-${{ hashFiles('tools/versions.lock') }}
 
+      - name: Use apktool 2.12.1 (2.9.3 cannot rebuild Android 17 framework)
+        run: |
+          mkdir -p tools
+          curl -fsSL -o tools/apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.12.1/apktool_2.12.1.jar
+          echo "66cf4524a4a45a7f56567d08b2c9b6ec237bcdd78cee69fd4a59c8a0243aeafa  tools/apktool.jar" | sha256sum -c -
+
       - name: Download framework.jar (and optional services.jar)
         env:
           FW_URL: ${{ inputs.framework_url }}
