@@ -1,0 +1,179 @@
+name: Kiproject (ProjectKi) Patcher — framework.jar
+
+# Standalone ProjectKi workflow: KiHooks in framework.jar only.
+# Spoof bootloader locked/green, Pixel XL for Google Photos, hide dev settings.
+# Toggles on device: persist.sys.ki.spoofbl / .photos / .hidedev (default on, set 0 to disable).
+# Keybox is NOT bundled: use Kaorios/NFR/PifManager/IntegrityKit for attestation (Strong Integrity).
+
+on:
+  workflow_dispatch:
+    inputs:
+      framework_url:
+        description: 'Direct/GDrive URL to stock framework.jar (REQUIRED, system/framework/framework.jar)'
+        required: true
+        type: string
+      device_codename:
+        description: 'Device codename (e.g. munch)'
+        required: true
+        default: 'munch'
+        type: string
+      rom_version:
+        description: 'ROM version (e.g. OS4.0.8.0.XFRMIXM)'
+        required: true
+        type: string
+      android_version:
+        description: 'Android version (auto = detect from framework.jar DEX)'
+        required: true
+        default: 'auto'
+        type: choice
+        options:
+          - 'auto'
+          - '15'
+          - '16'
+          - '17'
+      rom_region:
+        description: 'ROM region (cn/global; CN notification fix is NOT run in this standalone workflow)'
+        required: true
+        default: 'global'
+        type: choice
+        options:
+          - 'global'
+          - 'cn'
+      signature_bypass:
+        description: 'Also apply CorePatch signature bypass (needs services_url for full effect)'
+        required: false
+        default: false
+        type: boolean
+      services_url:
+        description: 'Optional Direct/GDrive URL to stock services.jar (only for signature_bypass)'
+        required: false
+        type: string
+
+jobs:
+  patch-ki:
+    name: Patch Kiproject (${{ inputs.device_codename }} ${{ inputs.rom_version }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zip unzip curl wget python3 python3-pip
+          pip3 install --break-system-packages gdown || pip3 install gdown
+
+      - name: Cache apktool
+        uses: actions/cache@v4
+        with:
+          path: tools/apktool.jar
+          key: xiaomios-apktool-${{ runner.os }}-${{ hashFiles('tools/versions.lock') }}
+
+      - name: Download framework.jar (and optional services.jar)
+        env:
+          FW_URL: ${{ inputs.framework_url }}
+          SV_URL: ${{ inputs.services_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p work
+
+          download_file() {
+            local url="$1" out="$2"
+            echo "Downloading $out..."
+            if echo "$url" | grep -q "drive.google.com"; then
+              local fid
+              fid=$(echo "$url" | sed -n 's|.*/d/\([^/?]*\).*|\1|p')
+              if [ -n "$fid" ]; then gdown -O "$out" "$fid"; else gdown -O "$out" "$url"; fi
+            else
+              curl -fsSL -L -o "$out" "$url"
+            fi
+            local sz
+            sz=$(stat -c %s "$out")
+            echo "Downloaded $out (${sz} bytes)"
+            [ "$sz" -ge 1000000 ] || { echo "Error: $out too small (${sz} bytes), check URL"; exit 1; }
+            unzip -l "$out" | grep -q 'classes.*\.dex' || { echo "Error: $out has no classes*.dex, not a framework jar"; exit 1; }
+          }
+
+          download_file "$FW_URL" "work/framework.jar"
+          [ -n "$SV_URL" ] && download_file "$SV_URL" "work/services.jar"
+
+      - name: Run Kiproject patcher
+        env:
+          SIG_BYPASS: ${{ inputs.signature_bypass }}
+        run: |
+          set -euo pipefail
+          chmod +x patcher.sh scripts/core/*.sh
+          ARGS=(
+            --android "${{ inputs.android_version }}"
+            --rom-region "${{ inputs.rom_region }}"
+            --device "${{ inputs.device_codename }}"
+            --version "${{ inputs.rom_version }}"
+            --work-dir "$PWD/work"
+            --kaorios none
+            --kiproject
+            --no-cn-notification-fix
+          )
+          [ "$SIG_BYPASS" = "true" ] && ARGS+=(--disable-signature-verification)
+          export WORKFLOW_RUN_ID="${{ github.run_id }}"
+          export WORKFLOW_URL="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          ./patcher.sh "${ARGS[@]}" | tee work/build.log
+          grep -q '\[Kiproject\] patched' work/build.log || { echo "Error: Kiproject patch step did not run"; exit 1; }
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Kiproject (ProjectKi)"
+            echo ""
+            echo "| Item | Value |"
+            echo "|---|---|"
+            echo "| Device | ${{ inputs.device_codename }} |"
+            echo "| ROM | ${{ inputs.rom_version }} |"
+            echo "| Android | ${{ inputs.android_version }} |"
+            echo "| Region | ${{ inputs.rom_region }} |"
+            echo "| Signature bypass | ${{ inputs.signature_bypass }} |"
+            echo "| Toggles | persist.sys.ki.spoofbl / .photos / .hidedev (default on, 0 = off) |"
+            echo "| Keybox | not bundled, load separately for Strong Integrity |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kiproject-${{ inputs.device_codename }}-${{ github.run_id }}
+          path: |
+            work/XiaomiOS-FrameworkPatcher-*.zip
+            work/*_patched.jar
+            work/build-manifest.json
+            work/build.log
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: kiproject-${{ github.run_id }}
+          name: "Kiproject | ${{ inputs.device_codename }} | ${{ inputs.rom_version }}"
+          files: |
+            work/XiaomiOS-FrameworkPatcher-*.zip
+            work/build-manifest.json
+          body: |
+            **Kiproject (ProjectKi) framework patch**
+            - **Device:** `${{ inputs.device_codename }}`
+            - **ROM Version:** `${{ inputs.rom_version }}`
+            - **Android:** `${{ inputs.android_version }}`
+            - **Region:** `${{ inputs.rom_region }}`
+            - **Signature Bypass:** ${{ inputs.signature_bypass }}
+            - **Hooks:** spoof bootloader locked/green, Pixel XL Google Photos, hide dev settings
+            - **Toggles:** `persist.sys.ki.spoofbl` / `persist.sys.ki.photos` / `persist.sys.ki.hidedev` (default on, set `0` to disable)
+            - **Keybox:** not bundled; load separately (Kaorios/NFR/PifManager/IntegrityKit) for Strong Integrity
+            - **Workflow:** https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
