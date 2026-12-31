@@ -100,6 +100,16 @@ jobs:
             sz=$(stat -c %s "$out")
             echo "Downloaded $out (${sz} bytes)"
             [ "$sz" -ge 1000000 ] || { echo "Error: $out too small (${sz} bytes), check URL"; exit 1; }
+            if ! unzip -l "$out" | grep -q 'classes.*\.dex'; then
+              # Accept a framework zip containing the jar (e.g. Framework_STOCK_*.zip)
+              local base entry
+              base=$(basename "$out")
+              entry=$(unzip -Z1 "$out" | grep -E "(^|/)${base}$" | awk '{print length, $0}' | sort -n | head -1 | cut -d' ' -f2-)
+              [ -n "$entry" ] || { echo "Error: $out has no classes*.dex and no $base inside"; exit 1; }
+              echo "Unwrapping $entry from zip"
+              unzip -p "$out" "$entry" > "$out.jar"
+              mv "$out.jar" "$out"
+            fi
             unzip -l "$out" | grep -q 'classes.*\.dex' || { echo "Error: $out has no classes*.dex, not a framework jar"; exit 1; }
           }
 
