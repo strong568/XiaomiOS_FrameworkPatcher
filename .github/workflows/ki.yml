@@ -139,7 +139,7 @@ jobs:
           ./patcher.sh "${ARGS[@]}" 2>&1 | tee work/build.log
           rc=${PIPESTATUS[0]}
           set -e
-          if [ "$rc" -ne 0 ]; then tail -n 30 work/build.log | while IFS= read -r l; do echo "::error::$l"; done; exit "$rc"; fi
+          if [ "$rc" -ne 0 ]; then { grep -Ei "error|exception|caused|failed|smali" work/build.log | tail -n 15; tail -n 5 work/build.log; } | while IFS= read -r l; do echo "::error::$l"; done; exit "$rc"; fi
           grep -q '\[Kiproject\] patched' work/build.log || { echo "::error::Kiproject patch step did not run"; tail -n 30 work/build.log; exit 1; }
 
       - name: Summary
