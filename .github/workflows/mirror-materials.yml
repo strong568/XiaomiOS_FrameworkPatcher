@@ -59,6 +59,29 @@ jobs:
           ls -lh "$OUT_DIR"
           sha256sum "$OUT_DIR"/*
 
+
+      - name: Download & extract Kiproject Settings + overlay fallback
+        run: |
+          set -euo pipefail
+          OUT_DIR="$RUNNER_TEMP/materials_mirror"
+          mkdir -p "$OUT_DIR"
+          EXTRACT_URL="https://github.com/strong568/XiaomiOS/releases/download/kiproject-extract-1/kiproject-framework-extract.zip"
+          echo "Downloading kiproject extract..."
+          curl -fsSL -L -o "$RUNNER_TEMP/kiproject-framework-extract.zip" "$EXTRACT_URL"
+          extract_one() {
+            local entry="$1" dest="$2" expect="$3"
+            unzip -p "$RUNNER_TEMP/kiproject-framework-extract.zip" "$entry" > "$OUT_DIR/$dest"
+            local sz
+            sz=$(stat -c %s "$OUT_DIR/$dest")
+            echo "$dest: $sz bytes (expected $expect)"
+            [ "$sz" = "$expect" ] || { echo "::error::$dest size mismatch"; exit 1; }
+            unzip -l "$OUT_DIR/$dest" | grep -q 'AndroidManifest.xml' || { echo "::error::$dest has no AndroidManifest.xml"; exit 1; }
+          }
+          extract_one "collect/system_ext_a/priv-app/Settings/Settings.apk" "Kiproject-Settings-OS4.0.8.0.XFRMIXM.apk" 210038762
+          extract_one "collect/product_a/priv-app/MISettings/MISettings.apk" "Kiproject-MISettings-OS4.0.8.0.XFRMIXM.apk" 28053954
+          extract_one "collect/product_a/overlay/ProjectKiSettingsOverlay.apk" "Kiproject-ProjectKiSettingsOverlay.apk" 565818
+          sha256sum "$OUT_DIR"/Kiproject-*.apk
+
       - name: Upload verified assets to release 'materials'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -78,7 +101,10 @@ jobs:
             "$OUT_DIR/libkaoripif-arm64-v8a.so" \
             "$OUT_DIR/libkaoripif-armeabi-v7a.so" \
             "$OUT_DIR/Magisk-v31.1.apk" \
-            "$OUT_DIR/LunarisDolby_ProjectZK.zip"
+            "$OUT_DIR/LunarisDolby_ProjectZK.zip" \
+            "$OUT_DIR/Kiproject-Settings-OS4.0.8.0.XFRMIXM.apk" \
+            "$OUT_DIR/Kiproject-MISettings-OS4.0.8.0.XFRMIXM.apk" \
+            "$OUT_DIR/Kiproject-ProjectKiSettingsOverlay.apk"
 
           gh release edit materials -R "${{ github.repository }}" --notes "$(cat <<'EOF'
           Pinned backup assets for **XiaomiOS_FrameworkPatcher**.
@@ -90,6 +116,11 @@ jobs:
             ```sh
             grep -rn "9d4921da-8225-4f29-aefa-39537a04bcaa" /vendor/etc/ /odm/etc/ 2>/dev/null
             ```
+          ### Kiproject Settings + overlay (fallback for ki.yml)
+          - `Kiproject-Settings-OS4.0.8.0.XFRMIXM.apk`: Settings from kiproject hongkong OS4.0.8.0.XFRMIXM port (KiMaliciousFragment toggles + KiAodPref).
+          - `Kiproject-MISettings-OS4.0.8.0.XFRMIXM.apk`: MISettings from the same port.
+          - `Kiproject-ProjectKiSettingsOverlay.apk`: overlay adding the "Ki Project Tweaks" menu entry; required, without it the fragment has no menu.
+          - Source: XiaomiOS release `kiproject-extract-1`. Settings signature is not stock; use with CorePatch/signature bypass or ROM integration.
           EOF
           )"
 
